@@ -1,0 +1,202 @@
+/**
+ * Karta „Dane”: kopia postępu do pliku i wczytanie pliku.
+ *
+ * Postęp żyje tylko w tej przeglądarce — telefon i komputer nie widzą nawzajem
+ * swojego. Plik jest jedyną drogą między urządzeniami i jedynym
+ * zabezpieczeniem przed utratą telefonu. Ten sam przycisk wczytuje też
+ * `progress.json` (i `activity.json`) z wersji okienkowej.
+ */
+import { useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useStore } from '@/app/StoreContext'
+import type { ImportStrategy } from '@/app/store'
+import { Button, Card, Notice } from '@/components/ui'
+import { ImportError, parseImportFile, type ImportPayload } from '@/domain/transfer'
+import { todayIso } from '@/lib/clock'
+import { downloadJson, readFileAsText } from '@/lib/download'
+import { plural } from '@/lib/format'
+
+const KIND_LABEL: Record<ImportPayload['kind'], string> = {
+  backup: 'kopia postępu z aplikacji przeglądarkowej',
+  'desktop-progress': 'progress.json z wersji okienkowej',
+  'desktop-activity': 'activity.json (dziennik aktywności) z wersji okienkowej',
+}
+
+const words = (n: number) => `${n} ${plural(n, 'słowo', 'słowa', 'słów')}`
+
+export function DataCard() {
+  const store = useStore()
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [pending, setPending] = useState<{ name: string; payload: ImportPayload } | null>(null)
+  const [message, setMessage] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const backupName = `fiszki-en-kopia-${todayIso()}.json`
+  const canShare = useMemo(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.canShare !== 'function') return false
+    try {
+      const probe = new File(['{}'], backupName, { type: 'application/json' })
+      return navigator.canShare({ files: [probe] })
+    } catch {
+      return false
+    }
+  }, [backupName])
+
+  const save = () => {
+    downloadJson(backupName, store.exportBackup())
+    setMessage({ tone: 'ok', text: `Kopia zapisana jako ${backupName} (folder pobranych plików).` })
+  }
+
+  const share = async () => {
+    const file = new File([JSON.stringify(store.exportBackup(), null, 2)], backupName, {
+      type: 'application/json',
+    })
+    try {
+      await navigator.share({ files: [file], title: 'Fiszki EN — kopia postępu' })
+    } catch (error) {
+      // Zamknięcie arkusza udostępniania to nie błąd.
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setMessage({ tone: 'warn', text: 'Nie udało się udostępnić pliku. Użyj „Zapisz kopię”.' })
+      }
+    }
+  }
+
+  const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = '' // ten sam plik da się wybrać drugi raz
+    if (!file) return
+    setMessage(null)
+    setPending(null)
+    try {
+      const payload = parseImportFile(await readFileAsText(file))
+      setPending({ name: file.name, payload })
+    } catch (error) {
+      setMessage({
+        tone: 'warn',
+        text:
+          error instanceof ImportError
+            ? `${file.name}: ${error.message}`
+            : `${file.name}: nie udało się odczytać pliku.`,
+      })
+    }
+  }
+
+  const apply = async (strategy: ImportStrategy) => {
+    if (!pending) return
+    setBusy(true)
+    try {
+      const result = await store.applyImport(pending.payload, strategy)
+      const detail =
+        pending.payload.progress === null
+          ? 'Dziennik aktywności wczytany.'
+          : strategy === 'replace'
+            ? `Postęp zastąpiony: ${words(result.words)}.`
+            : `Postęp scalony: doszło ${result.added}, zaktualizowano ${result.updated}, ` +
+              `bez zmian ${result.kept}. Razem ${words(result.words)}.`
+      setMessage({ tone: 'ok', text: detail })
+      setPending(null)
+    } catch {
+      setMessage({
+        tone: 'warn',
+        text: 'Nie udało się zapisać wczytanych danych. Postęp na tym urządzeniu nie został zmieniony.',
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const known = useMemo(() => {
+    if (!pending?.payload.progress) return 0
+    const ids = new Set(store.words.map((w) => w.id))
+    let n = 0
+    for (const wid of pending.payload.progress.keys()) if (ids.has(wid)) n++
+    return n
+  }, [pending, store.words])
+
+  return (
+    <Card className="flex flex-col gap-3 px-4 py-4">
+      <h2 className="font-semibold text-ink">Dane</h2>
+      <p className="text-sm text-dim">
+        Postęp jest zapisany tylko w tej przeglądarce ({words(store.progress.size)}). Żeby
+        przenieść go na inne urządzenie albo zabezpieczyć, zapisz kopię do pliku i wczytaj ją tam.
+      </p>
+
+      <div className="flex flex-wrap gap-2">
+        <Button kind="ghost" onClick={save}>
+          Zapisz kopię
+        </Button>
+        {canShare ? (
+          <Button kind="ghost" onClick={() => void share()}>
+            Udostępnij kopię…
+          </Button>
+        ) : null}
+        <Button kind="ghost" onClick={() => fileInput.current?.click()}>
+          Wczytaj plik…
+        </Button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,application/json"
+          onChange={(e) => void onFile(e)}
+          className="hidden"
+          aria-label="Plik z postępem"
+        />
+      </div>
+
+      <p className="text-sm text-faint">
+        „Wczytaj plik” przyjmuje kopię z tej aplikacji oraz <b>progress.json</b> z wersji
+        okienkowej. Ten plik leży w folderze:
+        <span className="block font-mono text-[13px]">%LOCALAPPDATA%\FiszkiEN\</span>
+      </p>
+
+      {pending ? (
+        <div className="flex flex-col gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3">
+          <div className="text-sm text-ink">
+            <div className="font-semibold">{pending.name}</div>
+            <div>To {KIND_LABEL[pending.payload.kind]}.</div>
+            {pending.payload.progress ? (
+              <div>
+                W pliku: postęp dla {pending.payload.progress.size}{' '}
+                {plural(pending.payload.progress.size, 'słowa', 'słów', 'słów')} (w bazie tej
+                aplikacji: {known}).
+                {pending.payload.skipped > 0
+                  ? ` Pominięto ${pending.payload.skipped} ${plural(
+                      pending.payload.skipped,
+                      'nieczytelny wpis',
+                      'nieczytelne wpisy',
+                      'nieczytelnych wpisów',
+                    )}.`
+                  : ''}
+              </div>
+            ) : null}
+            {pending.payload.activity ? (
+              <div>Dziennik aktywności: {pending.payload.activity.size} dni.</div>
+            ) : null}
+            <div className="mt-2 text-dim">
+              <b>Scal</b> — dla każdego słowa zostaje nowszy stan; nic nie ginie.{' '}
+              <b>Zastąp</b> — dane z pliku wchodzą w miejsce obecnych na tym urządzeniu
+              {pending.payload.kind === 'backup' ? ' (razem z ustawieniami)' : ''}; tego nie da się
+              cofnąć.
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => void apply('merge')}>
+              Scal
+            </Button>
+            <Button kind="bad" disabled={busy} onClick={() => void apply('replace')}>
+              Zastąp
+            </Button>
+            <Button kind="ghost" disabled={busy} onClick={() => setPending(null)}>
+              Anuluj
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {message ? (
+        <Notice tone={message.tone} onClose={() => setMessage(null)}>
+          {message.text}
+        </Notice>
+      ) : null}
+    </Card>
+  )
+}

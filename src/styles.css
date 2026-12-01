@@ -1,0 +1,77 @@
+@import 'tailwindcss';
+
+/*
+ * Paleta przeniesiona z wersji okienkowej (widgets.py): granat, szarości,
+ * zieleń dla dobrej odpowiedzi, czerwień dla błędu. Dzięki temu obie wersje
+ * wyglądają jak ta sama aplikacja.
+ */
+@theme {
+  --color-bg: #f3f5f8;
+  --color-surface: #ffffff;
+  --color-ink: #1c2230;
+  --color-dim: #5b6472;
+  --color-faint: #7b8492;
+  --color-line: #d7dce6;
+  --color-line-soft: #e5e9f0;
+  --color-track: #eceef3;
+  --color-brand-900: #1b2050;
+  --color-brand-800: #232a63;
+  --color-brand-700: #2f39a3;
+  --color-brand-500: #3f4fd4;
+  --color-brand-400: #6b78e0;
+  --color-brand-200: #c3c9f2;
+  --color-brand-100: #e3e7fb;
+  --color-brand-50: #f0f2fd;
+  --color-ok-600: #1f8a4d;
+  --color-ok-500: #28a35c;
+  --color-ok-50: #e9f7ef;
+  --color-bad-600: #c2363b;
+  --color-bad-500: #e0484d;
+  --color-bad-400: #e97377;
+  --color-bad-50: #fdecec;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  /* Boczne marginesy bezpieczne (telefon poziomo). Górny i dolny obsługują
+     pasek tytułu i pasek akcji — każdy ma własne tło pod notchem. */
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  /* Wyłącza „bounce” przy przewijaniu w PWA na iOS. */
+  overscroll-behavior-y: none;
+}
+
+input,
+select,
+textarea {
+  font-size: 16px; /* poniżej 16px iOS Safari zoomuje przy fokusie */
+}
+
+button {
+  cursor: pointer;
+  touch-action: manipulation; /* bez 300 ms opóźnienia i zoomu po dwukliku */
+}
+
+button:disabled {
+  cursor: default;
+}
+
+/* Widoczny fokus dla klawiatury, bez obwódki po dotknięciu. */
+:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}

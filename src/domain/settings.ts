@@ -1,0 +1,98 @@
+/**
+ * Ustawienia sesji — te same klucze co `settings.json` wersji okienkowej
+ * (`mode`, `category`, `direction`, `num_options`, `session_len`, `level`,
+ * `stage`, `new_per_day`, `tts_speed`), plus dwa własne dla przeglądarki
+ * (`tts_voice` ma tu inne znaczenie, `auto_speak` nie istnieje w okienkowej).
+ */
+import { DEFAULT_NEW_PER_DAY, NEW_PER_DAY_CHOICES } from './plan'
+import type { SessionMode } from './session'
+import { LEVELS } from './words'
+
+export type Direction = 'en_pl' | 'pl_en'
+export type StageChoice = '1' | '2' | 'all'
+export type SpeechSpeed = 'slow' | 'normal' | 'fast'
+
+export interface Settings {
+  /** Tryb zadań. */
+  mode: SessionMode
+  /** `'all'` albo nazwa kategorii. */
+  category: string
+  direction: Direction
+  /** Liczba opcji w luce. */
+  num_options: number
+  /** Długość sesji (porcji planu). */
+  session_len: number
+  /** `'all'` albo poziom. */
+  level: string
+  /** Etap nauki: `'1'` (podstawy), `'2'` (rozszerzenie) albo `'all'`. */
+  stage: StageChoice
+  /** Plan dnia: ile nowych słów dziennie (resztę planu stanowią powtórki). */
+  new_per_day: number
+  /** Identyfikator głosu przeglądarki (`voiceURI`); pusty = wybór automatyczny. */
+  tts_voice: string
+  tts_speed: SpeechSpeed
+  /** Czy czytać słowo na głos bez naciskania przycisku. */
+  auto_speak: boolean
+}
+
+export const MODE_CHOICES: ReadonlyArray<readonly [SessionMode, string]> = [
+  ['flashcards', 'Fiszki'],
+  ['gap', 'Uzupełnianie luk'],
+  ['typing', 'Wpisywanie'],
+  ['mixed', 'Mieszane'],
+]
+export const NUM_OPTIONS_CHOICES = [3, 4, 5] as const
+export const SESSION_LEN_CHOICES = [10, 15, 25, 40] as const
+export const SPEED_CHOICES: ReadonlyArray<readonly [SpeechSpeed, string]> = [
+  ['slow', 'Wolno'],
+  ['normal', 'Normalnie'],
+  ['fast', 'Szybko'],
+]
+
+/** Domyślne jak w wersji okienkowej: tryb mieszany, etap I, 15 zadań, 10 nowych słów. */
+export const DEFAULT_SETTINGS: Readonly<Settings> = {
+  mode: 'mixed',
+  category: 'all',
+  direction: 'en_pl',
+  num_options: 4,
+  session_len: 15,
+  level: 'all',
+  stage: '1',
+  new_per_day: DEFAULT_NEW_PER_DAY,
+  tts_voice: '',
+  tts_speed: 'normal',
+  auto_speak: true,
+}
+
+function oneOf<T>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return (allowed as readonly unknown[]).includes(value) ? (value as T) : fallback
+}
+
+/**
+ * Ustawienia z dowolnych danych (IndexedDB, plik kopii): brakujące pola
+ * dostają wartości domyślne, a te, które straciły sens — np. kategoria, której
+ * nie ma już w bazie, albo tryb z wersji okienkowej, którego tu jeszcze nie ma
+ * („Odsłuch i wpisz”, „Wszystko + gramatyka”) — wracają do bezpiecznych.
+ * Odpowiednik `App._clamp_settings`.
+ */
+export function clampSettings(raw: unknown, availableCats: Iterable<string>): Settings {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+  const d = DEFAULT_SETTINGS
+  const cats = new Set(availableCats)
+  const category = typeof r.category === 'string' && cats.has(r.category) ? r.category : 'all'
+  // Wersja okienkowa zapisuje etap jako napis albo liczbę.
+  const stage = oneOf<StageChoice>(String(r.stage ?? d.stage), ['1', '2', 'all'], d.stage)
+  return {
+    mode: oneOf(r.mode, MODE_CHOICES.map(([m]) => m), d.mode),
+    category,
+    direction: oneOf<Direction>(r.direction, ['en_pl', 'pl_en'], d.direction),
+    num_options: oneOf<number>(Number(r.num_options), NUM_OPTIONS_CHOICES, d.num_options),
+    session_len: oneOf<number>(Number(r.session_len), SESSION_LEN_CHOICES, d.session_len),
+    level: oneOf<string>(r.level, ['all', ...LEVELS], d.level),
+    stage,
+    new_per_day: oneOf<number>(Number(r.new_per_day), NEW_PER_DAY_CHOICES, d.new_per_day),
+    tts_voice: typeof r.tts_voice === 'string' ? r.tts_voice : d.tts_voice,
+    tts_speed: oneOf<SpeechSpeed>(r.tts_speed, ['slow', 'normal', 'fast'], d.tts_speed),
+    auto_speak: typeof r.auto_speak === 'boolean' ? r.auto_speak : d.auto_speak,
+  }
+}

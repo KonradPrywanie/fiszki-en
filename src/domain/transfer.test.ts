@@ -1,0 +1,243 @@
+/**
+ * Kopia zapasowa i import plików z wersji okienkowej.
+ *
+ * Odpowiednik testów TestOchronaPlikowDanych / „odczyt uszkodzonego pliku nie
+ * wybucha” z `test_core.py`: zły plik nie może ani wywrócić aplikacji, ani
+ * po cichu nadpisać postępu.
+ */
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_SETTINGS, clampSettings } from './settings'
+import { isDue, isLearned, recordAnswer, seen } from './sm2'
+import {
+  BACKUP_APP,
+  ImportError,
+  buildBackup,
+  mergeActivity,
+  mergeProgress,
+  parseImportFile,
+  progressFromJson,
+  sanitizeState,
+  seedActivityFromProgress,
+} from './transfer'
+import type { Activity } from './types'
+import { TODAY, iso, plain, prog, st } from '@/test/helpers'
+
+/** Tak wygląda `progress.json` zapisany przez wersję okienkową 1.8.0. */
+const DESKTOP_PROGRESS = {
+  'business:noun:invoice': {
+    last: '2026-03-10', correct: 3, wrong: 1, ivl: 15, rep: 3, ef: 2.36, due: '2026-03-25',
+    first: '2026-02-20',
+  },
+  'daily:noun:spoon': {
+    last: '2026-03-15', correct: 0, wrong: 0, ivl: 47, rep: 3, ef: 2.5, due: '2026-05-01',
+    known: '2026-03-15',
+  },
+  'travel:noun:luggage': {
+    last: '2026-03-16', correct: 1, wrong: 2, ivl: 0, rep: 0, ef: 1.86, due: '2026-03-16',
+    first: '2026-03-01',
+  },
+}
+
+describe('import progress.json z wersji okienkowej', () => {
+  it('czyta plik w kształcie zapisywanym przez wersję okienkową bez zmiany pól', () => {
+    const payload = parseImportFile(JSON.stringify(DESKTOP_PROGRESS, null, 2))
+    expect(payload.kind).toBe('desktop-progress')
+    expect(payload.skipped).toBe(0)
+    expect(plain(payload.progress ?? prog())).toEqual(DESKTOP_PROGRESS)
+  })
+
+  it('po imporcie logika widzi to samo co wersja okienkowa', () => {
+    const { progress } = progressFromJson(DESKTOP_PROGRESS)
+    expect(isLearned(progress, 'daily:noun:spoon')).toBe(true)
+    expect(isDue(progress, 'travel:noun:luggage', TODAY)).toBe(true)
+    expect(isDue(progress, 'business:noun:invoice', TODAY)).toBe(false)
+    recordAnswer(progress, 'business:noun:invoice', 'good', '2026-03-25')
+    // „Dobrze” przy obniżonym EF: 2.36 + 0.05 = 2.41, a round(15 * 2.41) = 36.
+    expect(st(progress, 'business:noun:invoice').ef).toBe(2.41)
+    expect(st(progress, 'business:noun:invoice').ivl).toBe(36)
+    expect(st(progress, 'business:noun:invoice').first).toBe('2026-02-20')
+  })
+
+  it('stary wpis z czasów Leitnera (box, bez pól SM-2) wchodzi jako słowo do powtórki', () => {
+    const { progress, skipped } = progressFromJson({
+      legacy: { box: 3, last: '2025-11-02', correct: 2, wrong: 1 },
+    })
+    expect(skipped).toBe(0)
+    expect(st(progress, 'legacy')).toEqual({
+      last: '2025-11-02', correct: 2, wrong: 1, ivl: 0, rep: 0, ef: 2.5, due: null,
+    })
+    expect(seen(progress, 'legacy')).toBe(true)
+    expect(isDue(progress, 'legacy', TODAY)).toBe(true)
+  })
+
+  it('wpisy bez historii są pomijane, śmieci liczone osobno', () => {
+    const { progress, skipped } = progressFromJson({
+      pusty: { last: null, correct: 0, wrong: 0, ivl: 0, rep: 0, ef: 2.5, due: null },
+      smiec: 'napis',
+      lista: [1, 2],
+      realny: { last: '2026-03-01', correct: 1, wrong: 0, ivl: 1, rep: 1, ef: 2.5, due: '2026-03-02' },
+    })
+    expect([...progress.keys()]).toEqual(['realny'])
+    expect(skipped).toBe(2)
+  })
+
+  it('uszkodzone wartości wracają do bezpiecznych, zamiast psuć liczenie', () => {
+    expect(
+      sanitizeState({
+        last: '2026-02-30', correct: -3, wrong: '2', ivl: 9000, rep: 'x', ef: 'NaN',
+        due: 'byle-co', first: 20260301, known: '2026-03-01', obce: true,
+      }),
+    ).toEqual({
+      last: null, correct: 0, wrong: 2, ivl: 365, rep: 0, ef: 2.5, due: null, known: '2026-03-01',
+    })
+    expect(sanitizeState({ ef: 0.4 })?.ef).toBe(1.3)
+    expect(sanitizeState({ ef: 7 })?.ef).toBe(3.0)
+    expect(sanitizeState(null)).toBeNull()
+    expect(sanitizeState('x')).toBeNull()
+  })
+
+  it('znacznik BOM z Notatnika nie przeszkadza', () => {
+    const payload = parseImportFile('﻿' + JSON.stringify(DESKTOP_PROGRESS))
+    expect(payload.progress?.size).toBe(3)
+  })
+})
+
+describe('pliki, których nie da się użyć', () => {
+  const fails = (text: string) => {
+    try {
+      parseImportFile(text)
+    } catch (error) {
+      expect(error).toBeInstanceOf(ImportError)
+      return (error as Error).message
+    }
+    throw new Error('import powinien się nie udać')
+  }
+
+  it('urwany zapis / nie-JSON', () => {
+    expect(fails('{"w": {"ivl": 6, "rep"')).toMatch(/nie jest poprawny JSON/)
+    expect(fails('{to nie jest json')).toMatch(/nie jest poprawny JSON/)
+    expect(fails('')).toMatch(/nie jest poprawny JSON/)
+  })
+
+  it('zły typ danych', () => {
+    expect(fails('[1, 2, 3]')).toMatch(/nie jest plik postępu/)
+    expect(fails('"napis"')).toMatch(/nie jest plik postępu/)
+    expect(fails('{"a": "b", "c": true}')).toMatch(/nie jest plik postępu/)
+  })
+
+  it('pusty słownik (np. progress.json z folderu projektu) — z podpowiedzią, gdzie leży właściwy', () => {
+    expect(fails('{}')).toMatch(/LOCALAPPDATA/)
+  })
+
+  it('plik z samymi wpisami bez historii', () => {
+    expect(fails('{"x": {"last": null, "correct": 0, "wrong": 0}}')).toMatch(/żadnego słowa/)
+  })
+
+  it('kopia z nowszej wersji formatu', () => {
+    expect(fails(JSON.stringify({ app: BACKUP_APP, format: 99, progress: {} }))).toMatch(/nowszej wersji/)
+  })
+})
+
+describe('kopia zapasowa aplikacji', () => {
+  it('eksport i ponowny import dają te same dane', () => {
+    const progress = progressFromJson(DESKTOP_PROGRESS).progress
+    const activity: Activity = new Map([[iso(1), 12], [iso(0), 7]])
+    const settings = { ...DEFAULT_SETTINGS, stage: 'all' as const, new_per_day: 15 }
+    const file = buildBackup(progress, activity, settings, new Date('2026-03-16T18:30:00Z'))
+
+    expect(file.app).toBe(BACKUP_APP)
+    expect(file.exported).toBe('2026-03-16T18:30:00.000Z')
+    // Pole `progress` kopii ma kształt progress.json wersji okienkowej.
+    expect(file.progress).toEqual(DESKTOP_PROGRESS)
+    expect(Object.keys(file.activity)).toEqual([iso(1), iso(0)]) // rosnąco po dacie
+
+    const back = parseImportFile(JSON.stringify(file))
+    expect(back.kind).toBe('backup')
+    expect(plain(back.progress ?? prog())).toEqual(DESKTOP_PROGRESS)
+    expect(Object.fromEntries(back.activity ?? [])).toEqual({ [iso(1)]: 12, [iso(0)]: 7 })
+    expect(clampSettings(back.settings, ['daily'])).toEqual(settings)
+  })
+
+  it('activity.json z wersji okienkowej jest rozpoznawany osobno', () => {
+    const payload = parseImportFile('{"2026-03-14": 20, "2026-03-15": 0, "2026-03-16": 5}')
+    expect(payload.kind).toBe('desktop-activity')
+    expect(payload.progress).toBeNull()
+    expect(Object.fromEntries(payload.activity ?? [])).toEqual({ '2026-03-14': 20, '2026-03-16': 5 })
+  })
+})
+
+describe('scalanie: nowszy stan wygrywa', () => {
+  const state = (last: string, correct: number, ivl: number) => ({
+    last, correct, wrong: 0, ivl, rep: 2, ef: 2.5, due: last,
+  })
+
+  it('nowe słowa dochodzą, nowsze nadpisują, starsze nie cofają nauki', () => {
+    const mine = prog({ a: state(iso(1), 4, 15), b: state(iso(9), 2, 6), d: state(iso(2), 1, 1) })
+    const theirs = prog({ a: state(iso(5), 3, 6), b: state(iso(3), 3, 15), c: state(iso(4), 1, 1) })
+    const { progress, added, updated, kept } = mergeProgress(mine, theirs)
+    expect([added, updated, kept]).toEqual([1, 1, 1])
+    expect(st(progress, 'a').ivl).toBe(15) // mój nowszy zostaje
+    expect(st(progress, 'b').ivl).toBe(15) // z pliku nowszy
+    expect(progress.has('c')).toBe(true)
+    expect(progress.has('d')).toBe(true)
+    expect(mine.size).toBe(3) // scalanie nie zmienia danych wejściowych
+  })
+
+  it('ta sama data: wygrywa stan z większą liczbą odpowiedzi; remis zostawia mój', () => {
+    const mine = prog({ a: state(iso(0), 2, 6), b: state(iso(0), 2, 6) })
+    const theirs = prog({ a: state(iso(0), 3, 15), b: state(iso(0), 2, 99) })
+    const { progress } = mergeProgress(mine, theirs)
+    expect(st(progress, 'a').ivl).toBe(15)
+    expect(st(progress, 'b').ivl).toBe(6)
+  })
+
+  it('wczytanie tego samego pliku dwa razy niczego nie zmienia', () => {
+    const file = progressFromJson(DESKTOP_PROGRESS).progress
+    const once = mergeProgress(prog(), file).progress
+    const twice = mergeProgress(once, file)
+    expect([twice.added, twice.updated, twice.kept]).toEqual([0, 0, 3])
+    expect(plain(twice.progress)).toEqual(plain(once))
+  })
+
+  it('aktywność: dla każdego dnia większa liczba (bez podwajania przy powtórnym imporcie)', () => {
+    const a: Activity = new Map([['2026-03-14', 10], ['2026-03-15', 3]])
+    const b: Activity = new Map([['2026-03-15', 8], ['2026-03-16', 4]])
+    const merged = mergeActivity(a, b)
+    expect(Object.fromEntries(merged)).toEqual({ '2026-03-14': 10, '2026-03-15': 8, '2026-03-16': 4 })
+    expect(Object.fromEntries(mergeActivity(merged, b))).toEqual(Object.fromEntries(merged))
+  })
+
+  it('dziennik odtworzony z postępu, gdy plik go nie zawiera', () => {
+    const seeded = seedActivityFromProgress(progressFromJson(DESKTOP_PROGRESS).progress)
+    expect(Object.fromEntries(seeded)).toEqual({ '2026-03-10': 1, '2026-03-15': 1, '2026-03-16': 1 })
+  })
+})
+
+describe('ustawienia', () => {
+  it('pierwsze uruchomienie: domyślne jak w wersji okienkowej (etap I, tryb mieszany)', () => {
+    expect(clampSettings(null, ['daily'])).toEqual(DEFAULT_SETTINGS)
+    expect(DEFAULT_SETTINGS.stage).toBe('1')
+    expect(DEFAULT_SETTINGS.mode).toBe('mixed')
+  })
+
+  it('settings.json z wersji okienkowej: znane pola przechodzą, reszta wraca do bezpiecznych', () => {
+    const desktop = {
+      mode: 'listening', category: 'nieistniejaca', direction: 'pl_en', num_options: 5,
+      session_len: 25, level: 'B2', stage: 2, scale: 110, tts_voice: 'windows:Microsoft Zira Desktop',
+      tts_speed: 'fast', daily_goal: 30, new_per_day: 7, read_mode: 'gaps',
+    }
+    expect(clampSettings(desktop, ['daily', 'law'])).toEqual({
+      mode: 'mixed', // „Odsłuch i wpisz” jeszcze nie istnieje w przeglądarce
+      category: 'all',
+      direction: 'pl_en',
+      num_options: 5,
+      session_len: 25,
+      level: 'B2',
+      stage: '2',
+      new_per_day: 10, // 7 nie jest jednym z dozwolonych limitów
+      tts_voice: 'windows:Microsoft Zira Desktop',
+      tts_speed: 'fast',
+      auto_speak: true,
+    })
+  })
+})

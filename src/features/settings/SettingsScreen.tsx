@@ -1,0 +1,230 @@
+/**
+ * Ustawienia — w wersji okienkowej rozłożone na menu („Ustawienia sesji”)
+ * i ekran Statystyk („Ustawienia aplikacji”); na telefonie jeden ekran.
+ * Każda zmiana zapisuje się od razu.
+ */
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { useStore } from '@/app/StoreContext'
+import { Button, Card, ChipGroup, Screen, TopBar } from '@/components/ui'
+import { NEW_PER_DAY_CHOICES, planForecast } from '@/domain/plan'
+import {
+  MODE_CHOICES,
+  NUM_OPTIONS_CHOICES,
+  SESSION_LEN_CHOICES,
+  SPEED_CHOICES,
+  type Direction,
+  type StageChoice,
+} from '@/domain/settings'
+import { seen } from '@/domain/sm2'
+import { LEVELS, catLabel, groupedCategories } from '@/domain/words'
+import { duration, plural } from '@/lib/format'
+import { listVoices, onVoicesChanged, speak, speechAvailable, type VoiceOption } from '@/lib/speech'
+import { DataCard } from './DataCard'
+
+const STAGE_CHOICES: ReadonlyArray<readonly [StageChoice, string]> = [
+  ['1', 'I - podstawy'],
+  ['2', 'II - rozszerzenie'],
+  ['all', 'Oba'],
+]
+const DIRECTION_CHOICES: ReadonlyArray<readonly [Direction, string]> = [
+  ['en_pl', 'Angielski → Polski'],
+  ['pl_en', 'Polski → Angielski'],
+]
+const LEVEL_CHOICES: ReadonlyArray<readonly [string, string]> = [
+  ['all', 'Wszystkie'],
+  ...LEVELS.map((lv) => [lv, lv] as const),
+]
+const numbers = (values: readonly number[]) => values.map((v) => [v, String(v)] as const)
+
+function useVoices(): VoiceOption[] {
+  const [voices, setVoices] = useState<VoiceOption[]>(() => listVoices())
+  useEffect(() => {
+    const refresh = () => setVoices(listVoices())
+    refresh() // lista bywa pusta przy pierwszym odczycie i dociąga się po chwili
+    return onVoicesChanged(refresh)
+  }, [])
+  return voices
+}
+
+export function SettingsScreen() {
+  const store = useStore()
+  const { settings } = store
+  const version = store.getVersion()
+  const voices = useVoices()
+  const set = store.setSettings.bind(store)
+
+  const { total, unseen } = useMemo(() => {
+    const pool = store.pool
+    return {
+      total: pool.length,
+      unseen: pool.filter((w) => !seen(store.progress, w.id)).length,
+    }
+  }, [store, version])
+  const [perDay, days] = planForecast(unseen, settings.new_per_day)
+  const groups = useMemo(() => groupedCategories(store.categories), [store.categories])
+  const { mode } = settings
+
+  return (
+    <Screen
+      top={
+        <TopBar
+          left={
+            <Link
+              to="/"
+              className="flex min-h-10 items-center rounded-full border border-white/25 px-4 text-sm font-semibold"
+            >
+              ‹ Menu
+            </Link>
+          }
+          title="Ustawienia"
+        />
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Card className="divide-y divide-line-soft px-4 py-1">
+          <h2 className="py-3 font-semibold text-ink">Ustawienia sesji</h2>
+          <ChipGroup label="Tryb zadań" value={mode} options={MODE_CHOICES} onChange={(v) => set({ mode: v })} />
+          <ChipGroup label="Etap" value={settings.stage} options={STAGE_CHOICES} onChange={(v) => set({ stage: v })} />
+          <div className="py-3">
+            <label htmlFor="kategoria" className="mb-2 block text-sm font-semibold text-ink">
+              Kategoria
+            </label>
+            <select
+              id="kategoria"
+              value={settings.category}
+              onChange={(e) => set({ category: e.target.value })}
+              className="min-h-12 w-full rounded-xl border border-line bg-surface px-3 text-ink"
+            >
+              <option value="all">Wszystkie kategorie</option>
+              {groups.map(([group, cats]) => (
+                <optgroup key={group} label={group}>
+                  {cats.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {catLabel(cat)}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          <ChipGroup label="Poziom" value={settings.level} options={LEVEL_CHOICES} onChange={(v) => set({ level: v })} />
+          {/* Kierunek tylko tam, gdzie ma sens; opcje w luce tylko dla luk i trybu mieszanego. */}
+          {mode !== 'gap' ? (
+            <ChipGroup
+              label="Kierunek"
+              value={settings.direction}
+              options={DIRECTION_CHOICES}
+              onChange={(v) => set({ direction: v })}
+            />
+          ) : null}
+          {mode === 'gap' || mode === 'mixed' ? (
+            <ChipGroup
+              label="Opcje w luce"
+              value={settings.num_options}
+              options={numbers(NUM_OPTIONS_CHOICES)}
+              onChange={(v) => set({ num_options: v })}
+            />
+          ) : null}
+          <ChipGroup
+            label="Długość sesji"
+            value={settings.session_len}
+            options={numbers(SESSION_LEN_CHOICES)}
+            onChange={(v) => set({ session_len: v })}
+          />
+          <p className={`py-3 text-sm ${total === 0 ? 'font-semibold text-bad-600' : 'text-dim'}`}>
+            {total === 0
+              ? 'Ten wybór jest pusty. Etap I nie zawiera poziomu C1 — zmień etap na II albo oba.'
+              : `W tym wyborze: ${total} ${plural(total, 'hasło', 'hasła', 'haseł')}, w tym ${unseen} jeszcze nie ćwiczonych.`}
+          </p>
+        </Card>
+
+        <Card className="px-4 py-1">
+          <h2 className="pt-3 font-semibold text-ink">Plan dnia</h2>
+          <ChipGroup
+            label="Nowe słowa na dzień"
+            value={settings.new_per_day}
+            options={numbers(NEW_PER_DAY_CHOICES)}
+            onChange={(v) => set({ new_per_day: v })}
+          />
+          <p className="pb-3 text-sm text-dim">
+            Przy tym limicie po rozpędzeniu wyjdzie ok. {perDay} odpowiedzi dziennie (każde nowe
+            słowo to pierwsza odpowiedź i powtórki po 1, 6, 15 i 38 dniach). Na poznanie wszystkich
+            nowych słów z bieżącego wyboru ({unseen}) potrzeba ok. {duration(days)}.
+          </p>
+        </Card>
+
+        <Card className="px-4 py-1">
+          <h2 className="pt-3 font-semibold text-ink">Wymowa</h2>
+          {speechAvailable() ? (
+            <>
+              <div className="py-3">
+                <label htmlFor="glos" className="mb-2 block text-sm font-semibold text-ink">
+                  Głos
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    id="glos"
+                    value={voices.some((v) => v.id === settings.tts_voice) ? settings.tts_voice : ''}
+                    onChange={(e) => {
+                      set({ tts_voice: e.target.value })
+                      speak('This is how the voice sounds.', { ...settings, tts_voice: e.target.value })
+                    }}
+                    className="min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-ink"
+                  >
+                    <option value="">Automatycznie (pierwszy angielski)</option>
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    kind="ghost"
+                    className="shrink-0 px-4!"
+                    onClick={() => speak('This is how the voice sounds.', settings)}
+                  >
+                    🔊 Posłuchaj
+                  </Button>
+                </div>
+                {voices.length === 0 ? (
+                  <p className="mt-2 text-sm text-dim">
+                    Ta przeglądarka nie zgłosiła żadnego angielskiego głosu. Wymowa może nie działać
+                    albo brzmieć niepoprawnie — głosy dodaje się w ustawieniach systemu.
+                  </p>
+                ) : null}
+              </div>
+              <ChipGroup
+                label="Tempo mowy"
+                value={settings.tts_speed}
+                options={SPEED_CHOICES}
+                onChange={(v) => set({ tts_speed: v })}
+              />
+              <ChipGroup
+                label="Czytaj słowo automatycznie"
+                value={settings.auto_speak ? 'tak' : 'nie'}
+                options={[
+                  ['tak', 'Tak'],
+                  ['nie', 'Nie'],
+                ]}
+                onChange={(v) => set({ auto_speak: v === 'tak' })}
+              />
+            </>
+          ) : (
+            <p className="py-3 text-sm text-dim">
+              Ta przeglądarka nie udostępnia syntezy mowy. Aplikacja działa normalnie, tylko bez
+              odsłuchu wymowy.
+            </p>
+          )}
+        </Card>
+
+        <DataCard />
+
+        <p className="px-1 pb-2 text-xs text-faint">
+          Fiszki EN {__APP_VERSION__} · baza: {store.words.length} haseł w {store.categories.length}{' '}
+          kategoriach (z wersji okienkowej).
+        </p>
+      </div>
+    </Screen>
+  )
+}

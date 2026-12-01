@@ -1,0 +1,59 @@
+# Fiszki EN — wersja przeglądarkowa (PWA)
+
+Nauka angielskiego A2–C1 na telefonie: plan dnia z powtórkami SM-2, karty nowych
+słów, fiszki, uzupełnianie luk i wpisywanie. To przeglądarkowa wersja aplikacji
+okienkowej „Fiszki EN” (`C:\AI\Angielski`) — te same reguły nauki i ta sama baza
+5744 haseł, ale bez instalowania: działa w Safari / Chrome, da się dodać do ekranu
+głównego i używać bez sieci.
+
+- **Stan projektu, różnice wobec wersji okienkowej i kolejne kroki:** [PROGRESS.md](PROGRESS.md)
+- **Wdrożenie na Render i publikowanie zmian:** [DEPLOY.md](DEPLOY.md)
+
+## Uruchomienie
+
+```bash
+npm install
+npm run dev        # serwer deweloperski
+npm test           # 206 testów, w tym porównanie z core.py wersji okienkowej
+npm run build      # build produkcyjny do dist/
+npm run preview    # podgląd builda (z service workerem) na http://localhost:4173
+```
+
+Wymaga Node 22 lub 24. Skrypt danych dodatkowo Pythona 3.8+.
+
+## Skąd dane
+
+`public/data/` generuje `npm run data` (`scripts/build_data.py`) z folderu wersji
+okienkowej — tam jest źródło prawdy i tam dodaje się słówka. Skrypt tylko czyta.
+Wygenerowanych plików nie edytuje się ręcznie.
+
+| Plik | Co to | Kiedy pobierany |
+|---|---|---|
+| `words.json` | 5744 hasła (ok. 295 kB po kompresji) | przy pierwszym wejściu; potem z cache, także offline |
+| `lexicon-grammar.json` | wyrazy z ćwiczeń gramatycznych — do odróżniania literówki od innego słowa | jak wyżej |
+| `grammar.json`, `texts.json` | gramatyka i czytanki | dopiero gdy powstaną ich ekrany (kolejne etapy) |
+| `meta.json` | liczniki i skróty plików źródłowych | tylko w testach |
+
+## Układ kodu
+
+```
+src/domain/     logika — port core.py; bez Reacta, Dexie, zegara i Math.random()
+src/db/         IndexedDB (Dexie): postęp, aktywność, ustawienia
+src/app/        magazyn stanu (store.ts) — spina logikę z zapisem; App, granica błędu
+src/features/   ekrany: home, session, settings
+src/lib/        wymowa (Web Speech API), formatowanie napisów, pliki, skróty klawiaturowe
+scripts/        build_data.py (dane + wzorzec testów), build-icons.mjs (ikony)
+```
+
+## Dane użytkownika
+
+Postęp nauki jest zapisany wyłącznie w przeglądarce (IndexedDB) i nigdzie nie jest
+wysyłany. Między urządzeniami przenosi go plik: *Ustawienia → Dane*. Ten sam ekran
+wczytuje `progress.json` z wersji okienkowej.
+
+## Licencje danych
+
+- Baza słówek i ćwiczenia gramatyczne — własne, z wersji okienkowej.
+- Teksty do czytania (`texts.json`): **gov.uk** — *Contains public sector information
+  licensed under the Open Government Licence v3.0*; **NASA** — domena publiczna.
+  Źródło i licencja każdego tekstu są w jego polach `source`, `credit` i `url`.

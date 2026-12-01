@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Ikona aplikacji Fiszki EN. Projekt: Claude Design ("Ikona aplikacji do nauki angielskiego"). -->
+  <defs>
+    <radialGradient id="tile" cx="30%" cy="20%" r="120%">
+      <stop offset="0%" stop-color="#2f2a4d"/>
+      <stop offset="45%" stop-color="#201f33"/>
+      <stop offset="100%" stop-color="#14151f"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="59" ry="59" fill="url(#tile)"/>
+  <!-- ksiazka + zakladka, skalowane z oryginalnego viewBox 0 0 100 100 do 60% i wysrodkowane -->
+  <g transform="translate(51.2,51.2) scale(1.536)">
+    <g fill="none" stroke="#d2cefd" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M50 30 C 40 23, 24 23, 16 26 L16 74 C24 71, 40 71, 50 78"/>
+      <path d="M50 30 C 60 23, 76 23, 84 26 L84 74 C76 71, 60 71, 50 78"/>
+      <path d="M50 30 L50 78"/>
+    </g>
+    <path d="M63 24 v20 l6 -5 l6 5 v-22" fill="#968ae0"/>
+  </g>
+</svg>

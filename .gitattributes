@@ -1,0 +1,20 @@
+# Końce linii.
+#
+# Repozytorium przechowuje LF i taki sam trafia do katalogu roboczego — także
+# na Windowsie. Bez tego Git konwertowałby pliki na CRLF przy każdym checkoutcie,
+# a Render (Linux) widziałby inne bajty niż maszyna lokalna: diffy pokazywałyby
+# zmiany w plikach, których nikt nie ruszał.
+* text=auto eol=lf
+
+# Binaria bez jakiejkolwiek konwersji.
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+# Dane generowane skryptem `scripts/build_data.py` (źródło: C:\AI\Angielski\data).
+# To zwarte, jednoliniowe pliki JSON — diff linia po linii nic w nich nie pokaże,
+# więc w przeglądzie zmian oznaczamy je jako wygenerowane.
+public/data/*.json linguist-generated=true -diff
+src/domain/__golden__/*.json linguist-generated=true -diff
