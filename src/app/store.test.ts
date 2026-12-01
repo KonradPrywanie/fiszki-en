@@ -3,6 +3,7 @@
  * okienkowej sprawdzał `test_zapis_i_odczyt_postepu`, plus cały przebieg planu
  * dnia z odświeżeniem strony w środku.
  */
+import Dexie from 'dexie'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AppStore, type StoreDeps } from './store'
 import { FiszkiDb } from '@/db/db'
@@ -11,10 +12,11 @@ import { mulberry32 } from '@/domain/rng'
 import { isLearned, seen } from '@/domain/sm2'
 import { parseImportFile } from '@/domain/transfer'
 import type { RawWord } from '@/domain/types'
-import { TODAY, plain, readData } from '@/test/helpers'
+import { TODAY, plain, readData, readGrammar } from '@/test/helpers'
 
 const WORDS = readData<RawWord[]>('words.json')
 const HEADS = readData<string[]>('lexicon-grammar.json')
+const GRAMMAR = readGrammar()
 
 let dbCounter = 0
 
@@ -26,9 +28,11 @@ function makeStore(
     db,
     rng: mulberry32(7),
     today: () => TODAY,
+    canSpeak: () => true,
     fetchJson: async (url) => {
       if (url.endsWith('words.json')) return WORDS
       if (url.endsWith('lexicon-grammar.json')) return HEADS
+      if (url.endsWith('/grammar.json')) return GRAMMAR
       throw new Error(`nieznany adres ${url}`)
     },
     ...overrides,
@@ -42,7 +46,10 @@ function playThrough(store: AppStore): void {
     const view = store.view
     if (view.type === 'intro') store.introNext()
     else if (view.type === 'flashcard') store.gradeFlashcard('good')
-    else {
+    else if (view.type === 'grammar') {
+      store.answerGrammar(view.ex.answer ?? '')
+      store.advance()
+    } else {
       store.answerAuto(true)
       store.advance()
     }
@@ -236,7 +243,7 @@ describe('AppStore + IndexedDB', () => {
     const payload = parseImportFile(JSON.stringify(desktop))
 
     const merged = await store.applyImport(payload, 'merge')
-    expect(merged).toEqual({ words: 3, added: 2, updated: 0, kept: 0 })
+    expect(merged).toEqual({ words: 3, added: 2, updated: 0, kept: 0, grammar: 0 })
     expect(store.progress.has(local)).toBe(true)
     expect(store.session).toBeNull() // trwająca sesja została zakończona
     expect((await loadAll(db)).progress.size).toBe(3)
@@ -286,5 +293,253 @@ describe('AppStore + IndexedDB', () => {
     expect(store.startPlan()).toBe(true)
     playThrough(store)
     expect(store.progress.size).toBeGreaterThan(0)
+  })
+})
+
+describe('tryb „Odsłuch i wpisz”', () => {
+  it('słowo jest czytane zamiast pokazane: ekran wpisywania ze słuchu', async () => {
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`))
+    await store.init()
+    store.setSettings({ mode: 'listening', session_len: 10 })
+    expect(store.settings.mode).toBe('listening')
+    store.startFree()
+    expect(store.view).toMatchObject({ type: 'typing', listening: true })
+    const word = store.view?.type === 'typing' ? store.view.word : null
+    const intervals = store.answerAuto(true)
+    expect(intervals).toEqual({ again: 0, hard: 1, good: 1, easy: 4 })
+    expect(store.progress.get(word?.id ?? '')?.correct).toBe(1)
+    store.advance()
+    expect(store.view).toMatchObject({ type: 'typing', listening: true })
+  })
+
+  it('zwykłe wpisywanie nie jest odsłuchem', async () => {
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`))
+    await store.init()
+    store.setSettings({ mode: 'typing' })
+    store.startFree()
+    expect(store.view).toMatchObject({ type: 'typing', listening: false })
+  })
+
+  it('przeglądarka bez syntezy mowy: zapisany tryb odsłuchu wraca do „Mieszane”', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const talking = makeStore(db)
+    await talking.init()
+    talking.setSettings({ mode: 'listening' })
+    await talking.flush()
+
+    const mute = makeStore(db, { canSpeak: () => false })
+    await mute.init()
+    expect(mute.settings.mode).toBe('mixed')
+    mute.setSettings({ mode: 'listening' })
+    expect(mute.settings.mode).toBe('mixed') // nie da się go też wybrać
+  })
+})
+
+describe('tryb „Wszystko + gramatyka”', () => {
+  it('gramatyka nie jest pobierana, dopóki nikt jej nie potrzebuje', async () => {
+    const asked: string[] = []
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`), {
+      fetchJson: async (url) => {
+        asked.push(url)
+        if (url.endsWith('words.json')) return WORDS
+        if (url.endsWith('lexicon-grammar.json')) return HEADS
+        return GRAMMAR
+      },
+    })
+    await store.init()
+    store.startPlan()
+    playThrough(store)
+    expect(asked).toEqual(['/data/words.json', '/data/lexicon-grammar.json'])
+    expect(store.grammar).toBeNull()
+    expect(store.grammarStatus).toBe('idle')
+
+    store.setSettings({ mode: 'everything' }) // wybór trybu zleca pobranie
+    expect(store.grammarStatus).toBe('loading')
+    expect(await store.ensureGrammar()).toBe(true)
+    expect(asked.filter((u) => u.endsWith('/grammar.json'))).toHaveLength(1) // jedno pobranie
+    expect(store.grammar).toHaveLength(36)
+    expect(store.grammarStatus).toBe('ready')
+  })
+
+  it('sesja: słowa jako fiszki, co trzecia pozycja to zadanie gramatyczne z osobnym postępem', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = makeStore(db)
+    await store.init()
+    store.setSettings({ mode: 'everything', session_len: 10, new_per_day: 10 })
+    await store.ensureGrammar()
+
+    expect(store.startFree()).toBe(true)
+    const kinds = store.session?.items.map((i) => i.kind) ?? []
+    expect(kinds).toHaveLength(13) // 10 słów + 3 zadania
+    expect(kinds.filter((k) => k === 'grammar')).toHaveLength(3)
+    expect([kinds[3], kinds[7], kinds[11]]).toEqual(['grammar', 'grammar', 'grammar'])
+
+    // Trzy słowa (fiszki), potem pierwsze zadanie gramatyczne.
+    for (let i = 0; i < 3; i++) {
+      expect(store.view?.type).toBe('flashcard')
+      store.gradeFlashcard('good')
+    }
+    const view = store.view
+    if (view?.type !== 'grammar') throw new Error('oczekiwano zadania gramatycznego')
+    expect(view.ex.id).toMatch(/^[a-z0-9_]+#\d+$/)
+    expect(view.topic.exercises).toContain(view.ex)
+    if (view.ex.type === 'choice') expect([...view.options].sort()).toEqual([...(view.ex.options ?? [])].sort())
+    expect([view.taskNo, view.taskCount, view.correct, view.answered]).toEqual([4, 13, 3, 3])
+
+    // Poprawna odpowiedź: zapis w postępie GRAMATYKI, nie słówek.
+    expect(store.answerGrammar(view.ex.answer ?? '')).toBe(true)
+    expect(store.view).toBe(view) // ekran z wyjaśnieniem zostaje do „Dalej”
+    expect(store.grammarProgress.get(view.ex.id)).toMatchObject({ correct: 1, wrong: 0, ivl: 1, first: TODAY })
+    expect(store.progress.has(view.ex.id)).toBe(false)
+    expect(store.session).toMatchObject({ answeredCount: 4, correctCount: 4, pos: 4 })
+    expect(store.activity.get(TODAY)).toBe(4)
+    // Druga odpowiedź z tego samego ekranu niczego nie zapisuje i nie przeskakuje zadania.
+    expect(store.answerGrammar('cokolwiek')).toBeNull()
+    expect(store.session).toMatchObject({ answeredCount: 4, correctCount: 4, pos: 4 })
+    expect(store.grammarProgress.get(view.ex.id)).toMatchObject({ correct: 1, wrong: 0 })
+    store.advance()
+
+    await store.flush()
+    const stored = await loadAll(db)
+    expect(plain(stored.grammar)).toEqual(plain(store.grammarProgress))
+    expect(stored.progress.size).toBe(3)
+  })
+
+  it('błędna odpowiedź w gramatyce: zapisany błąd, zadanie nie wraca do tej sesji', async () => {
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`))
+    await store.init()
+    store.setSettings({ mode: 'everything', session_len: 10 })
+    await store.ensureGrammar()
+    store.startFree()
+    for (let i = 0; i < 3; i++) store.gradeFlashcard('good')
+    const view = store.view
+    if (view?.type !== 'grammar') throw new Error('oczekiwano zadania gramatycznego')
+    const before = store.session?.items.length
+
+    expect(store.answerGrammar('zupełnie źle')).toBe(false)
+    expect(store.grammarProgress.get(view.ex.id)).toMatchObject({ correct: 0, wrong: 1, ivl: 0, due: TODAY })
+    expect(store.session?.items).toHaveLength(before ?? -1)
+    expect(store.session?.missed).toEqual([])
+    store.advance()
+    expect(store.view?.type).toBe('flashcard')
+  })
+
+  it('plan dnia z gramatyką: karty nowych słów, zadania gramatyczne, pełne przejście i odświeżenie', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = makeStore(db)
+    await store.init()
+    store.setSettings({ mode: 'everything', session_len: 10, new_per_day: 10 })
+    await store.ensureGrammar()
+    expect(store.startPlan()).toBe(true)
+    expect(store.session?.items.filter((i) => i.kind === 'grammar')).toHaveLength(3)
+    playThrough(store)
+    expect(store.view?.type).toBe('summary')
+    expect(store.session).toMatchObject({ answeredCount: 13, correctCount: 13 })
+    expect(store.plan().done).toBe(true)
+    await store.flush()
+
+    const again = makeStore(db)
+    await again.init()
+    expect(again.settings.mode).toBe('everything')
+    expect(again.grammarProgress.size).toBe(3)
+    expect(again.progress.size).toBe(10)
+    expect(again.activity.get(TODAY)).toBe(13)
+    await again.ensureGrammar() // po odświeżeniu ćwiczenia dociągają się same (init)
+    expect(again.grammar).toHaveLength(36)
+  })
+
+  it('brak sieci przy pobieraniu ćwiczeń: sesja idzie bez gramatyki, a stan mówi dlaczego', async () => {
+    let online = false
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`), {
+      fetchJson: async (url) => {
+        if (url.endsWith('words.json')) return WORDS
+        if (url.endsWith('lexicon-grammar.json')) return HEADS
+        if (!online) throw new Error('Brak połączenia')
+        return GRAMMAR
+      },
+    })
+    await store.init()
+    store.setSettings({ mode: 'everything', session_len: 10 })
+    expect(await store.ensureGrammar()).toBe(false)
+    expect(store.grammarStatus).toBe('error')
+    expect(store.startFree()).toBe(true)
+    expect(store.session?.items.every((i) => i.kind === 'word')).toBe(true)
+
+    online = true
+    expect(await store.ensureGrammar()).toBe(true) // „Spróbuj ponownie”
+    store.startFree()
+    expect(store.session?.items.some((i) => i.kind === 'grammar')).toBe(true)
+  })
+
+  it('powtórka, trudne słowa i „Przećwicz błędy” zostają bez gramatyki', async () => {
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`))
+    await store.init()
+    store.setSettings({ mode: 'everything', session_len: 10 })
+    await store.ensureGrammar()
+    store.startFree()
+    for (let i = 0; i < 3; i++) store.gradeFlashcard('again')
+    expect(store.startReview()).toBe(true)
+    expect(store.session?.items.every((i) => i.kind === 'word')).toBe(true)
+    expect(store.startHard()).toBe(true)
+    expect(store.session?.items.every((i) => i.kind === 'word')).toBe(true)
+    store.gradeFlashcard('again')
+    expect(store.practiceMissed()).toBe(true)
+    expect(store.session?.items.every((i) => i.kind === 'word')).toBe(true)
+  })
+
+  it('kopia i import przenoszą postęp gramatyki razem ze słówkami', async () => {
+    const phone = makeStore(new FiszkiDb(`test-${++dbCounter}`))
+    await phone.init()
+    phone.setSettings({ mode: 'everything', session_len: 10 })
+    await phone.ensureGrammar()
+    phone.startPlan()
+    playThrough(phone)
+    const file = JSON.stringify(phone.exportBackup())
+
+    const laptopDb = new FiszkiDb(`test-${++dbCounter}`)
+    const laptop = makeStore(laptopDb)
+    await laptop.init()
+    const summary = await laptop.applyImport(parseImportFile(file), 'merge')
+    expect(summary.grammar).toBe(3)
+    expect(plain(laptop.grammarProgress)).toEqual(plain(phone.grammarProgress))
+    expect(plain((await loadAll(laptopDb)).grammar)).toEqual(plain(phone.grammarProgress))
+
+    // Sam plik gramatyki z wersji okienkowej: słówek nie rusza.
+    const words = laptop.progress.size
+    const desktop = { 'present_simple#0': { last: '2026-03-10', correct: 2, wrong: 0, ivl: 6, rep: 2, ef: 2.5, due: '2026-03-16' } }
+    await laptop.applyImport(parseImportFile(JSON.stringify(desktop)), 'replace')
+    expect([...laptop.grammarProgress.keys()]).toEqual(['present_simple#0'])
+    expect(laptop.progress.size).toBe(words)
+  })
+})
+
+describe('aktualizacja bazy w przeglądarce (wersja 1 → 2)', () => {
+  it('postęp, aktywność i ustawienia z wersji bez gramatyki zostają nietknięte', async () => {
+    const name = `test-${++dbCounter}`
+    // Baza w kształcie z pierwszego wdrożenia (2026-12-01): bez tabeli gramatyki.
+    const v1 = new Dexie(name)
+    v1.version(1).stores({ progress: 'id', activity: 'date', kv: 'key' })
+    const state = { last: '2026-03-15', correct: 3, wrong: 1, ivl: 15, rep: 3, ef: 2.36, due: '2026-03-30', first: '2026-03-01' }
+    await v1.table('progress').put({ id: 'business:noun:invoice', ...state })
+    await v1.table('activity').put({ date: '2026-03-15', count: 12 })
+    await v1.table('kv').put({ key: 'settings', value: { mode: 'typing', new_per_day: 20, stage: 'all' } })
+    v1.close()
+
+    const store = makeStore(new FiszkiDb(name))
+    await store.init()
+    expect(store.storageWarning).toBeNull()
+    expect(plain(store.progress)).toEqual({ 'business:noun:invoice': state })
+    expect(store.activity.get('2026-03-15')).toBe(12)
+    expect(store.settings).toMatchObject({ mode: 'typing', new_per_day: 20, stage: 'all' })
+    expect(store.grammarProgress.size).toBe(0)
+
+    // Nowa tabela działa od razu.
+    store.setSettings({ mode: 'everything', session_len: 10 })
+    await store.ensureGrammar()
+    store.startFree()
+    playThrough(store)
+    await store.flush()
+    expect(store.grammarProgress.size).toBe(3)
+    expect(store.storageWarning).toBeNull()
   })
 })

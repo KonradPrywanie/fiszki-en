@@ -21,12 +21,14 @@ export function taskSubtitle(kind: string, word: Word): string {
 interface FrameProps {
   view: View
   subtitle: string
+  /** Plakietka obok podtytułu (np. trudność zadania gramatycznego). */
+  badge?: ReactNode
   footer?: ReactNode
   children: ReactNode
 }
 
 /** Rama ekranu zadania: „‹ Menu”, liczniki, podtytuł, treść i przypięty dół. */
-export function SessionFrame({ view, subtitle, footer, children }: FrameProps) {
+export function SessionFrame({ view, subtitle, badge, footer, children }: FrameProps) {
   const store = useStore()
   const navigate = useNavigate()
   const exit = () => {
@@ -66,7 +68,10 @@ export function SessionFrame({ view, subtitle, footer, children }: FrameProps) {
       <div className="flex min-h-full flex-col gap-3">
         {view.undoWord ? <UndoKnownButton word={view.undoWord} /> : null}
         {subtitle ? (
-          <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{subtitle}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{subtitle}</p>
+            {badge}
+          </div>
         ) : null}
         {children}
       </div>
@@ -142,4 +147,56 @@ export function Example({ word }: { word: Word }) {
 
 export function Divider() {
   return <div className="my-3 h-px w-16 bg-line" />
+}
+
+interface OptionListProps {
+  options: readonly string[]
+  /** Poprawna opcja — po wyborze podświetlana na zielono. */
+  answer: string
+  /** Wybrana opcja albo `null`, dopóki nikt nie wybrał. */
+  chosen: string | null
+  onChoose: (option: string) => void
+}
+
+/**
+ * Lista opcji do wyboru (luka w zdaniu, „wybierz formę” w gramatyce): wiersz
+ * z numerem i tekstem. Po wyborze poprawna opcja robi się zielona, a błędnie
+ * wybrana — czerwona; reszta zostaje bez zmian.
+ */
+export function OptionList({ options, answer, chosen, onChoose }: OptionListProps) {
+  const locked = chosen !== null
+  return (
+    <div className="flex flex-col gap-2">
+      {options.map((option, i) => {
+        const isAnswer = locked && option === answer
+        const isWrongPick = locked && option === chosen && option !== answer
+        const tone = isAnswer
+          ? 'border-ok-500 bg-ok-50 font-semibold'
+          : isWrongPick
+            ? 'border-bad-500 bg-bad-50'
+            : 'border-line-soft bg-surface active:bg-brand-50'
+        const badge = isAnswer
+          ? 'border-ok-600 bg-ok-600 text-white'
+          : isWrongPick
+            ? 'border-bad-500 bg-bad-500 text-white'
+            : 'border-line text-faint'
+        return (
+          <button
+            key={`${i}:${option}`}
+            type="button"
+            disabled={locked}
+            onClick={() => onChoose(option)}
+            className={`flex min-h-14 items-center gap-3 rounded-xl border px-4 py-2 text-left text-[17px] text-ink ${tone}`}
+          >
+            <span
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${badge}`}
+            >
+              {isAnswer ? '✓' : isWrongPick ? '✕' : i + 1}
+            </span>
+            <span className="min-w-0 break-words">{option}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
 }

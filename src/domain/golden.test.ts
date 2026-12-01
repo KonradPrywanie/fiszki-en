@@ -33,6 +33,14 @@ import {
 import { addDays } from './dates'
 import { blankSentence } from './gap'
 import {
+  checkExercise,
+  diffCounts,
+  gapFilled,
+  grammarSession,
+  prepGrammar,
+  topicStats,
+} from './grammar'
+import {
   dailyPlan,
   knownCount,
   markKnown,
@@ -103,6 +111,16 @@ interface Golden {
     shades: Array<[number, number | null, number]>
   }
   forecast: Array<[number, number, [number, number]]>
+  grammar: {
+    /** Dla każdego ćwiczenia (w kolejności z pliku): [wpisana odpowiedź, 1 = zaliczona]. */
+    cases: Array<Array<[string, 0 | 1]>>
+    count: number
+    ops: Array<[day: number, topic: number, exercise: number, ok: boolean]>
+    topic_stats: Array<Record<string, number>>
+    diff_counts: Array<Record<string, number>>
+    due_only_ids: string[][]
+    full: Array<[topic: number, exercise: number, sentence: string]>
+  }
 }
 
 const golden = JSON.parse(
@@ -312,6 +330,57 @@ describe('wzorzec z core.py — trzy tygodnie nauki odtworzone operacja po opera
     for (const [wid, want] of Object.entries(h.next_intervals)) {
       expect(nextIntervals(progress, wid), wid).toEqual(want)
     }
+  })
+})
+
+describe('wzorzec z core.py — gramatyka', () => {
+  const g = golden.grammar
+  const topics = prepGrammar(grammar)
+  const exercises = topics.flatMap((t) => t.exercises)
+
+  it(`check_exercise: ${g.count} odpowiedzi na wszystkie ${g.cases.length} ćwiczeń`, () => {
+    expect(exercises.length).toBe(g.cases.length)
+    const diffs: string[] = []
+    let checked = 0
+    exercises.forEach((ex, n) => {
+      for (const [given, want] of g.cases[n] ?? []) {
+        checked++
+        const got = checkExercise(ex, given, lexicon)
+        if (got !== (want === 1)) {
+          diffs.push(`${ex.id} (${ex.type}) „${given}” → ${got}, a core.py: ${want === 1} [wzorzec: ${ex.answer}]`)
+        }
+      }
+    })
+    expect(checked).toBe(g.count)
+    expect(diffs.slice(0, 10)).toEqual([])
+  })
+
+  it('pełne zdanie po wstawieniu odpowiedzi w lukę', () => {
+    for (const [ti, ei, want] of g.full) {
+      const ex = topics[ti]?.exercises[ei]
+      expect(gapFilled(ex?.q ?? '', ex?.answer), `${ti}/${ei}`).toBe(want)
+    }
+  })
+
+  it('rozkład trudności w każdym temacie', () => {
+    expect(topics.map((t) => diffCounts(t))).toEqual(g.diff_counts)
+  })
+
+  it('statystyki tematów i powtórka zaległych po dziesięciu dniach odpowiedzi', () => {
+    const today = golden.history.today
+    const progress: Progress = new Map()
+    for (const [day, ti, ei, ok] of g.ops) {
+      const ex = topics[ti]?.exercises[ei]
+      if (!ex) throw new Error(`brak ćwiczenia ${ti}/${ei}`)
+      recordAnswer(progress, ex.id, ok, addDays(today, day))
+    }
+    expect(topics.slice(0, 8).map((t) => topicStats(t, progress, today))).toEqual(g.topic_stats)
+    const dueOnly = topics.slice(0, 6).map((t) =>
+      grammarSession(t, progress, { today, rng: seeded(3), limit: 99, onlyDue: true })
+        .map((e) => e.id)
+        .sort(),
+    )
+    expect(dueOnly).toEqual(g.due_only_ids)
   })
 })
 

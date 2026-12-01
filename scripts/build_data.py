@@ -379,6 +379,69 @@ def golden_history(core, clock, words):
     }
 
 
+def golden_grammar(core, clock, grammar_raw, lex):
+    """Sprawdzanie cwiczen gramatycznych na calej bazie + statystyki tematow.
+
+    Dla kazdego cwiczenia: odpowiedz wzorcowa, warianty z `accept`, zdanie
+    z bledem (zadania "popraw blad") i kilka znieksztalcen - z wynikiem
+    prawdziwego check_exercise.
+    """
+    rnd = random.Random(SEED + 6)
+    topics = json.loads(json.dumps(grammar_raw))          # kopia - zrodla nie ruszamy
+    for t in topics:
+        for i, ex in enumerate(t.get("exercises") or []):
+            ex["id"] = "{}#{}".format(t.get("id", "?"), i)
+            ex["topic"] = t.get("id", "?")
+
+    cases = []
+    for t in topics:
+        for ex in t["exercises"]:
+            answer = ex["answer"]
+            givens = [answer]
+            if ex["type"] == "choice":
+                givens += [o for o in ex.get("options") or [] if o != answer][:1]
+                givens.append(answer + " ")
+            else:
+                givens += list(ex.get("accept") or [])[:1]
+                if ex["type"] == "fix":
+                    givens.append(ex["q"])
+                givens.append(answer.upper().rstrip(".!?"))
+                words = answer.split()
+                wi = rnd.randrange(len(words))
+                for typo in _typos(words[wi], rnd)[:3]:
+                    givens.append(" ".join(words[:wi] + [typo] + words[wi + 1:]))
+                if len(words) > 1:
+                    givens.append(" ".join(words[:wi] + words[wi + 1:]))
+            cases.append([[g, 1 if core.check_exercise(ex, g, lex) else 0]
+                          for g in dict.fromkeys(givens)])
+
+    # Kilka dni odpowiedzi na cwiczenia pierwszych tematow -> statystyki tematow.
+    progress = {}
+    ops = []
+    for day in range(-9, 1):
+        clock.set(day)
+        for _ in range(30):
+            ti = rnd.randrange(6)
+            ei = rnd.randrange(len(topics[ti]["exercises"]))
+            ok = rnd.random() < 0.7
+            core.record_answer(progress, topics[ti]["exercises"][ei]["id"], ok)
+            ops.append([day, ti, ei, ok])
+    clock.set(0)
+    return {
+        "cases": cases,
+        "count": sum(len(row) for row in cases),
+        "ops": ops,
+        "topic_stats": [core.topic_stats(t, progress) for t in topics[:8]],
+        "diff_counts": [core.diff_counts(t) for t in topics],
+        "due_only_ids": [sorted(e["id"] for e in core.grammar_session(t, progress, limit=99,
+                                                                    only_due=True))
+                         for t in topics[:6]],
+        "full": [[ti, ei, core.gap_filled(ex["q"], ex["answer"])]
+                 for ti, t in enumerate(topics) for ei, ex in enumerate(t["exercises"])
+                 if ex["type"] != "fix" and ei % 9 == 0],
+    }
+
+
 def golden_activity(core, clock):
     clock.set(0)
     rnd = random.Random(SEED + 5)
@@ -435,6 +498,7 @@ def build_golden(core, words_raw, grammar_raw):
         "gaps": golden_gaps(core, words),
         "history": golden_history(core, clock, words),
         "activity": golden_activity(core, clock),
+        "grammar": golden_grammar(core, clock, grammar_raw, lex),
         "forecast": [[u, n, list(core.plan_forecast(u, n))]
                      for u in (0, 1, 9, 10, 11, 101, 3000, 5744) for n in (0, 5, 10, 15, 20)],
     }

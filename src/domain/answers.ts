@@ -16,6 +16,11 @@ const PY_WS = '\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u202
 const PY_WS_RUN = new RegExp(`[${PY_WS}]+`)
 const PY_WS_TRIM = new RegExp(`^[${PY_WS}]+|[${PY_WS}]+$`, 'g')
 
+/** Pythonowe `s.strip()` bez argumentów. */
+export function pyStrip(s: string): string {
+  return s.replace(PY_WS_TRIM, '')
+}
+
 /** Pythonowe `s.split()` — podział po białych znakach, bez pustych elementów. */
 function pySplit(s: string): string[] {
   const trimmed = s.replace(PY_WS_TRIM, '')

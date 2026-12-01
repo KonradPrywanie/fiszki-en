@@ -23,6 +23,8 @@ export interface BackupFile {
   /** Chwila eksportu (ISO 8601). */
   exported: string
   progress: Record<string, WordState>
+  /** Postęp ćwiczeń gramatycznych — kształt `grammar_progress.json` wersji okienkowej. */
+  grammar_progress: Record<string, WordState>
   activity: Record<string, number>
   settings: Record<string, unknown>
 }
@@ -104,23 +106,30 @@ export function buildBackup(
   activity: Activity,
   settings: object,
   exportedAt: Date,
+  grammarProgress: Progress = new Map(),
 ): BackupFile {
   return {
     app: BACKUP_APP,
     format: BACKUP_FORMAT,
     exported: exportedAt.toISOString(),
     progress: progressToJson(progress),
+    grammar_progress: progressToJson(grammarProgress),
     activity: activityToJson(activity),
     settings: { ...settings },
   }
 }
 
-export type ImportKind = 'backup' | 'desktop-progress' | 'desktop-activity'
+export type ImportKind = 'backup' | 'desktop-progress' | 'desktop-grammar' | 'desktop-activity'
+
+/** Klucz postępu gramatyki: `temat#numer` (klucz słówka to `kategoria:część_mowy:słowo`). */
+const GRAMMAR_ID_RE = /^[^:]+#\d+$/
 
 export interface ImportPayload {
   kind: ImportKind
-  /** Postęp z pliku (`null`, gdy plik go nie zawiera). */
+  /** Postęp słówek z pliku (`null`, gdy plik go nie zawiera). */
   progress: Progress | null
+  /** Postęp ćwiczeń gramatycznych z pliku (`null`, gdy plik go nie zawiera). */
+  grammar: Progress | null
   activity: Activity | null
   settings: Record<string, unknown> | null
   /** Ile wpisów postępu pominięto jako nieczytelne. */
@@ -151,12 +160,18 @@ export function parseImportFile(text: string): ImportPayload {
       )
     }
     const { progress, skipped } = progressFromJson(data.progress)
+    // Kopie sprzed dodania gramatyki nie mają tego pola — wtedy postępu
+    // gramatyki import nie rusza (zamiast go zerować).
+    const grammar = isPlainObject(data.grammar_progress)
+      ? progressFromJson(data.grammar_progress)
+      : null
     return {
       kind: 'backup',
       progress,
+      grammar: grammar ? grammar.progress : null,
       activity: activityFromJson(data.activity),
       settings: isPlainObject(data.settings) ? data.settings : null,
-      skipped,
+      skipped: skipped + (grammar ? grammar.skipped : 0),
     }
   }
 
@@ -171,6 +186,7 @@ export function parseImportFile(text: string): ImportPayload {
     return {
       kind: 'desktop-activity',
       progress: null,
+      grammar: null,
       activity: activityFromJson(data),
       settings: null,
       skipped: 0,
@@ -181,7 +197,27 @@ export function parseImportFile(text: string): ImportPayload {
     if (progress.size === 0) {
       throw new ImportError('W pliku nie ma żadnego słowa z zapisaną historią nauki.')
     }
-    return { kind: 'desktop-progress', progress, activity: null, settings: null, skipped }
+    // `progress.json` i `grammar_progress.json` mają ten sam kształt; różnią
+    // się kluczami. Rozstrzyga większość kluczy.
+    const grammarKeys = [...progress.keys()].filter((key) => GRAMMAR_ID_RE.test(key)).length
+    if (grammarKeys * 2 > progress.size) {
+      return {
+        kind: 'desktop-grammar',
+        progress: null,
+        grammar: progress,
+        activity: null,
+        settings: null,
+        skipped,
+      }
+    }
+    return {
+      kind: 'desktop-progress',
+      progress,
+      grammar: null,
+      activity: null,
+      settings: null,
+      skipped,
+    }
   }
   throw new ImportError('To nie jest plik postępu Fiszek EN.')
 }

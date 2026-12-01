@@ -18,7 +18,7 @@ import { planParts } from '@/lib/format'
 import { stopSpeaking } from '@/lib/speech'
 import { useKeys } from '@/lib/useKeys'
 import { SessionFrame } from './parts'
-import { FlashcardTask, GapTask, IntroTask, TypingTask } from './tasks'
+import { FlashcardTask, GapTask, GrammarTask, IntroTask, TypingTask } from './tasks'
 
 export function SessionScreen() {
   const store = useStore()
@@ -41,6 +41,8 @@ export function SessionScreen() {
       return <GapTask key={view.seq} view={view} />
     case 'typing':
       return <TypingTask key={view.seq} view={view} />
+    case 'grammar':
+      return <GrammarTask key={view.seq} view={view} />
     case 'summary':
       return <SummaryView key={view.seq} view={view} />
   }

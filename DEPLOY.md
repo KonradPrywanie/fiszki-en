@@ -21,11 +21,12 @@ ekranie głównym.
 | Zdalne `origin` | ✅ `https://github.com/KonradPrywanie/fiszki-en.git` (publiczne) |
 | Wypchnięte na GitHub | ✅ 2026-12-01 — `main` istnieje w zdalnym repozytorium |
 | Poświadczenia do pusha | ✅ zapamiętane — `git push` nie pytał o logowanie |
-| Serwis na Renderze | ❌ **nie założony** — patrz krok 2 |
+| Serwis na Renderze | ✅ założony z blueprintu 2026-12-01 (serwis `fiszki-en`; adres w panelu Rendera) |
+| Instalacja na iPhonie | ✅ działa, razem z wymową (potwierdzone 2026-12-01) |
 
 **Kolejne wersje publikuje się jednym poleceniem** — patrz „Aktualizacje" niżej.
-Krok 1 jest już zrobiony i zostaje jako instrukcja na wypadek odtwarzania wdrożenia
-od zera; do zrobienia zostały kroki 2 i 3.
+Kroki 1–3 są już zrobione i zostają jako instrukcja na wypadek odtwarzania
+wdrożenia od zera.
 
 ---
 

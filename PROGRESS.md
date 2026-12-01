@@ -4,10 +4,11 @@ Przeglądarkowa wersja aplikacji okienkowej „Fiszki EN” (`C:\AI\Angielski`,
 Python + Tkinter, wersja 1.8.0). Cel: nauka na telefonie, wystawienie na Renderze
 tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 
-**Ostatnia aktualizacja: 2026-12-01 — etap 1 jest na GitHubie, serwis na Renderze
-jeszcze NIE założony.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
-(publiczne, gałąź `main`). Do zrobienia zostały kroki 2 i 3 z `DEPLOY.md`:
-blueprint na Renderze i instalacja na telefonie.
+**Ostatnia aktualizacja: 2026-12-01 — aplikacja jest wdrożona na Renderze
+i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
+(publiczne, gałąź `main`). Wdrożone: etap 1 i poprawka wymowy pod iPhone'a
+(potwierdzona przez Konrada). Gotowe lokalnie, czeka na push: tryby zadań
+„Odsłuch i wpisz” oraz „Wszystko + gramatyka”.
 
 ## Zasady projektu
 
@@ -24,43 +25,48 @@ blueprint na Renderze i instalacja na telefonie.
 - **Zmiana struktury IndexedDB = nowy blok `.version(n)`** w `src/db/db.ts`.
 - Napisy interfejsu po polsku, z polskimi znakami; teksty jak w `app.py`.
 
-## Co jest zrobione (etap 1)
+## Co jest zrobione
 
 | Obszar | Stan |
 |---|---|
-| Logika z `core.py` w `src/domain/` | SM-2 z czterema ocenami, plan dnia, „już to znam”, sprawdzanie wpisanych odpowiedzi (słownik znanych form, synonimy), budowa luk, etapy i kategorie, liczniki, dziennik aktywności |
-| Silnik sesji (`src/domain/session.ts`) | przepływy z `app.py`: karta „Nowe słowo”, powrót po 3 zadaniach, „już to znam” + cofnięcie, błąd wraca na koniec, sesja dowolna / powtórka / trudne słowa |
-| Ekrany | menu z paskiem „Ucz się: N powtórek + M nowych słów”, karta nowego słowa, fiszka z czterema ocenami i interwałem na przycisku, luka, wpisywanie („Trudne”/„Łatwe” po poprawnej), podsumowanie z „Dalej z planem” i „Przećwicz błędy”, ustawienia |
-| Postęp | IndexedDB (Dexie), pola jak w `progress.json`; zapis po każdej odpowiedzi |
-| Przenoszenie | kopia do pliku JSON i wczytanie (scal / zastąp); import `progress.json` i `activity.json` z wersji okienkowej |
+| Logika z `core.py` w `src/domain/` | SM-2 z czterema ocenami, plan dnia, „już to znam”, sprawdzanie wpisanych odpowiedzi (słownik znanych form, synonimy), budowa luk, etapy i kategorie, liczniki, dziennik aktywności; **gramatyka**: `check_exercise`, `_grammar_match` (z portem `difflib`), `grammar_session`, `topic_stats`, trudność ćwiczeń |
+| Silnik sesji (`src/domain/session.ts`) | przepływy z `app.py`: karta „Nowe słowo”, powrót po 3 zadaniach, „już to znam” + cofnięcie, błąd wraca na koniec, sesja dowolna / powtórka / trudne słowa, przeplatanie zadań gramatycznych (co trzecia pozycja) |
+| Tryby zadań | wszystkie sześć z wersji okienkowej: Fiszki, Uzupełnianie luk, Wpisywanie, **Odsłuch i wpisz**, Mieszane, **Wszystko + gramatyka** |
+| Ekrany | menu z paskiem „Ucz się: N powtórek + M nowych słów”, karta nowego słowa, fiszka z czterema ocenami i interwałem na przycisku, luka, wpisywanie i odsłuch („Trudne”/„Łatwe” po poprawnej), zadanie gramatyczne (wybierz formę / wpisz formę / popraw błąd, z pełnym zdaniem i wyjaśnieniem po odpowiedzi), podsumowanie z „Dalej z planem” i „Przećwicz błędy”, ustawienia |
+| Postęp | IndexedDB (Dexie, wersja 2), pola jak w `progress.json`; osobna tabela na postęp gramatyki (jak `grammar_progress.json`); zapis po każdej odpowiedzi |
+| Przenoszenie | kopia do pliku JSON i wczytanie (scal / zastąp), razem z postępem gramatyki; import `progress.json`, `grammar_progress.json` i `activity.json` z wersji okienkowej |
 | Wymowa | `speechSynthesis`, wybór angielskiego głosu, tempo, „wolniej”, automatyczne czytanie do wyłączenia; bez głosu aplikacja działa i chowa przyciski |
 | PWA | manifest, ikony (z ikony wersji okienkowej), service worker z trybem offline, `render.yaml`, `DEPLOY.md` |
 
-### Testy — `npm test` (226 testów, ok. 5 s)
+### Testy — `npm test` (293 testy, ok. 5 s)
 
-- **121 testów przeniesionych z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
+- **152 testy przeniesione z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
   (`describe('TestSM2')` → `it('test_progresja_interwalow')`): TestNormalizacja (4),
   TestSprawdzanieOdpowiedzi (8), TestStanSlowa (4), TestTerminy (7), TestSM2 (10),
   TestOceny (13), TestBudowaLuki (6), TestAktywnosc (5), TestKalendarzAktywnosci (8),
   TestAgregaty (6), TestBazaSlowek (10), TestEtapy (6), TestGrupowanieKategorii (3),
-  TestLiterowkaCzyInneSlowo (8), TestSynonimy (3), TestPlanDnia (19) oraz
-  `test_word_id…` z TestIdentyfikatoryIZapis. Testy bazy biegną na całych 5744 hasłach.
+  TestLiterowkaCzyInneSlowo (8), TestSynonimy (3), TestPlanDnia (19),
+  TestGramatykaLogika (6), TestTrudnoscCwiczen (5), TestBazaGramatyki (8),
+  TestGramatykaBezPoblazania (12) oraz `test_word_id…` z TestIdentyfikatoryIZapis.
+  Testy baz biegną na całych 5744 hasłach i 1296 ćwiczeniach.
 - **Porównanie z prawdziwym `core.py`** (`src/domain/golden.test.ts`): skrypt danych
   uruchamia `core.py` i zapisuje jego wyniki; TypeScript musi dać to samo —
   8580 stanów SM-2, 150 łańcuchów po 40 ocen, 9232 przypadki `check_typed`,
   900 przypadków synonimów, identyczny słownik znanych form (skrót SHA-256),
   zdanie z luką dla każdego hasła, 726 operacji „trzech tygodni nauki” ze stanem
-  porównanym co do pola, plan dnia, statystyki, kalendarz aktywności.
-- **Własne**: silnik sesji (18), import/kopia/ustawienia (20), magazyn stanu
-  z IndexedDB — w tym odświeżenie strony w środku sesji (10), wymowa na atrapie
+  porównanym co do pola, plan dnia, statystyki, kalendarz aktywności, a dla
+  gramatyki 6155 odpowiedzi na wszystkie 1296 ćwiczeń (wzorzec, warianty, zdanie
+  z błędem, literówki) oraz statystyki tematów.
+- **Własne**: silnik sesji z przeplataniem gramatyki (29), import/kopia/ustawienia
+  (26), magazyn stanu z IndexedDB — w tym odświeżenie strony w środku sesji, oba
+  nowe tryby i aktualizacja bazy z wersji 1 do 2 (21), wymowa na atrapie
   syntezatora, która zachowuje się jak iPhone (20).
 
 **Nieprzeniesione** (dotyczą kolejnych etapów albo plików na dysku): TestCzytanie,
 TestCwiczenieOdwrotne, TestBazaTekstow, TestCzytanieCzescMowy,
-TestIdentyfikatorWlasnegoTekstu (czytanki); TestGramatykaLogika, TestTrudnoscCwiczen,
-TestBazaGramatyki, TestGramatykaBezPoblazania (gramatyka); TestWymowaBezpieczenstwo
-(PowerShell — nie dotyczy); TestOchronaPlikowDanych i reszta TestIdentyfikatoryIZapis
-(pliki — odpowiednikiem są testy importu w `transfer.test.ts` i zapisu w `store.test.ts`).
+TestIdentyfikatorWlasnegoTekstu (czytanki); TestWymowaBezpieczenstwo (PowerShell —
+nie dotyczy); TestOchronaPlikowDanych i reszta TestIdentyfikatoryIZapis (pliki —
+odpowiednikiem są testy importu w `transfer.test.ts` i zapisu w `store.test.ts`).
 
 ### Sprawdzone ręcznie 2026-12-01
 
@@ -93,10 +99,33 @@ dało się jej odsłuchać; Edge zgłasza kilkadziesiąt angielskich), przycisk
 „Udostępnij kopię…” (Web Share), faktyczny zapis pobieranego pliku kopii,
 build na Renderze.
 
+### Sprawdzone ręcznie 2026-12-01 — tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”
+
+W przeglądarce wbudowanej (375 px, build produkcyjny, synteza mowy podmieniona na
+zapis tego, co aplikacja chciała przeczytać):
+
+- **Wszystko + gramatyka:** wybór trybu pobiera `grammar.json` (wcześniej nie jest
+  pobierany); plan dnia ma 10 słów + 3 zadania gramatyczne, pierwsze jako czwarta
+  pozycja; „wpisz formę” (dobra odpowiedź → wiersz w tabeli `grammar`, pełne zdanie
+  i wyjaśnienie; zła → „Poprawnie: …”, zadanie nie wraca), „wybierz formę” (zła
+  opcja czerwona, dobra zielona), „popraw błąd” („Wstaw zdanie do poprawienia”,
+  zdanie bez poprawki → błąd); podsumowanie 11 / 13.
+- **Odsłuch i wpisz:** słowa nie widać, aplikacja zleca jego odczyt przy starcie
+  zadania; „tabel” za „table” zaliczone (literówka jak w wersji okienkowej), po
+  odpowiedzi słowo, przykład i „PL: stolik”; w Ustawieniach znika „Kierunek”.
+- **Aktualizacja bazy:** przeglądarka z bazą w wersji 1 otworzyła nową wersję bez
+  utraty danych (tabela `grammar` doszła).
+
+W Edge bez okna: po wybraniu trybu gramatyka trafia do cache service workera
+i **po wyłączeniu serwera** sesja nadal dostaje zadania gramatyczne.
+
+**Niesprawdzone:** oba tryby na iPhonie (odsłuch zależy od angielskiego głosu
+i odblokowania mowy — mechanizm ten sam co w potwierdzonej poprawce wymowy;
+klawiatura ekranowa przy „popraw błąd”).
+
 ### Zgłoszenie po wdrożeniu: na iPhonie cisza po naciśnięciu „Wymowa” (2026-12-01)
 
-**Stan: poprawka w kodzie, na iPhonie jeszcze NIEPOTWIERDZONA** — nie ma jak
-uruchomić WebKita z iOS na tym komputerze.
+**Stan: poprawka wdrożona i POTWIERDZONA przez Konrada na iPhonie (2026-12-01).**
 
 - **Objaw:** przyciski są, po naciśnięciu nic nie słychać. W Chrome i Edge na
   komputerze ta sama wersja czytała poprawnie (sprawdzone zdarzeniami `start`/`end`).
@@ -129,27 +158,42 @@ uruchomić WebKita z iOS na tym komputerze.
 | „Nie znam” ma podpis „dziś” | cztery przyciski w rzędzie są dwuwierszowe; podpis jest zgodny z regułą (powtórka jeszcze dziś) |
 | ustawienia na jednym ekranie | w okienkowej są w menu i w Statystykach; na telefonie jeden ekran |
 | komunikaty w treści ekranu | zamiast okienek dialogowych |
-| „Czytaj słowo automatycznie” (nowe) | na telefonie w miejscu publicznym trzeba móc wyłączyć głos |
-| brak: tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”, cel dzienny, rozmiar interfejsu | kolejne etapy; ustawienie z pliku wraca do „Mieszane” |
+| „Czytaj słowo automatycznie” (nowe) | na telefonie w miejscu publicznym trzeba móc wyłączyć głos; nie dotyczy odsłuchu — tam słowo jest czytane zawsze |
+| gramatyka pobierana dopiero po wybraniu trybu „Wszystko + gramatyka” | pierwsze wejście nie pobiera 75 kB, których większość osób od razu nie użyje; potem działa offline |
+| „Kierunek” widoczny także w trybie „Wszystko + gramatyka” | słowa są tam fiszkami, więc kierunek ma znaczenie (okienkowa chowa to ustawienie, choć z niego korzysta) |
+| przycisk „Wstaw zdanie do poprawienia” w zadaniu „popraw błąd” | przepisywanie całego zdania na klawiaturze telefonu; pole startuje puste jak w okienkowej, a zdanie wstawione bez poprawki i tak nie przechodzi |
+| jedna odpowiedź na ekran pilnowana w magazynie stanu (`markAnswered`) | okienkowa blokuje to widżetami; tu ekran po odpowiedzi zostaje, a sesja wskazuje już następne zadanie |
+| brak: cel dzienny, rozmiar interfejsu | kolejne etapy |
+
+## Spostrzeżenia o wersji okienkowej (przeniesione wiernie, do decyzji)
+
+Dwie rzeczy wyglądają na niezamierzone, ale przeglądarka zachowuje się tu tak samo
+jak wersja okienkowa — zmiana powinna zacząć się tam:
+
+1. **„Wszystko + gramatyka” pokazuje słowa wyłącznie jako fiszki.** `_mode_for`
+   zwraca `"everything"`, a `next_item` nie zna takiego rodzaju zadania i wpada
+   w gałąź fiszki. Nazwa trybu sugeruje mieszankę fiszek, luk i wpisywania.
+2. **Pełne zdanie po zadaniu „wpisz formę” zawiera podpowiedź z nawiasu** —
+   „The email will be sent (send) tomorrow.” — i tak jest też czytane na głos.
 
 ## Kolejne kroki (poza etapem 1)
 
 Kolejność według przydatności na telefonie. Każdy krok: najpierw logika z testami
 przeniesionymi z `test_core.py`, potem ekran.
 
-1. **Wdrożenie** — repozytorium i pierwszy push są zrobione (2026-12-01). Zostaje:
-   blueprint na Renderze, instalacja na iPhonie i sprawdzenie listy „Niesprawdzone” wyżej.
-2. **Gramatyka** — `check_exercise`, `_grammar_match`, `grammar_session`,
-   `shuffled_options`, `topic_stats`; ekrany listy tematów, karty tematu, trzech
-   typów zadań i podsumowania; własny postęp (nowa tabela → `.version(2)`).
-   Dane już są: `public/data/grammar.json` (pobierane dopiero na żądanie).
-   Tryb „Wszystko + gramatyka” dochodzi razem z tym krokiem.
-3. **Czytanki** — `find_gap_candidates`, `build_text_exercise`,
+1. ~~Wdrożenie~~ — zrobione 2026-12-01 (GitHub, Render, iPhone).
+2. ~~Tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”~~ — zrobione 2026-12-01
+   (logika gramatyki, zadania w sesji, postęp, kopia). Czeka na push.
+3. **Moduł „Gramatyka”** — to, czego tryb mieszany nie daje: lista 36 tematów
+   w 7 grupach z paskiem opanowania i licznikiem zaległych, karta tematu („Kiedy
+   używamy”, tabela form z odsłuchem, „Uważaj na to”), sesja z jednego tematu
+   („Ćwicz” / „Powtórka tematu”), podsumowanie „do przemyślenia” i „Przećwicz
+   błędy”. Logika (`grammarSession`, `topicStats`, `diffCounts`) i ekran zadania
+   już są — zostają ekrany listy, karty i podsumowania.
+4. **Czytanki** — `find_gap_candidates`, `build_text_exercise`,
    `build_find_exercise`, `inflect_like`; ekran z lukami w tekście i „znajdź słowa”.
    **Atrybucja z pola `credit` musi być widoczna przy każdym tekście gov.uk (OGL v3).**
    Wklejanie własnych tekstów (zostają na urządzeniu).
-4. **Tryb „Odsłuch i wpisz”** — gotowy `check_typed`, brakuje ekranu; tylko gdy
-   przeglądarka ma angielski głos.
 5. **Statystyki z kalendarzem** — siatka 12 tygodni, cel dzienny, wykres 30 dni,
    lista trudnych słów, postęp w kategoriach. Logika (`activity.ts`, `stats.ts`)
    jest już przeniesiona i przetestowana; aktywność zapisuje się od pierwszego dnia.

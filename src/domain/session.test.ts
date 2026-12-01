@@ -4,16 +4,20 @@
  * powrót błędnego słowa, „Dalej z planem”.
  */
 import { describe, expect, it } from 'vitest'
+import { prepGrammar, type Topic } from './grammar'
 import { dailyPlan, newToday, reviewedToday } from './plan'
 import {
   INTRO_GAP,
+  answerGrammarItem,
   answerItem,
   beginSession,
   canUndoKnown,
   currentItem,
   freeSessionWords,
+  interleaveGrammar,
   introKnown,
   introNext,
+  pickGrammar,
   pickMode,
   planItems,
   reviewWords,
@@ -22,7 +26,7 @@ import {
   wordItems,
   type Session,
 } from './session'
-import { isLearned, regrade, seen } from './sm2'
+import { isLearned, recordAnswer, regrade, seen } from './sm2'
 import type { Progress } from './types'
 import { TODAY, iso, prog, seeded, st } from '@/test/helpers'
 
@@ -41,7 +45,10 @@ function startPlan(progress: Progress, sessionLen = 5, newPerDay = 5): Session<W
   return beginSession(planItems(plan.session, progress), 'plan')
 }
 
-const kinds = (s: Session<W>) => s.items.map((i) => `${i.kind}:${i.word.id}`)
+const kinds = (s: Session<W>) =>
+  s.items.map((i) => `${i.kind}:${i.kind === 'grammar' ? i.ex.id : i.word.id}`)
+/** Słowa sesji po kolei (zadania gramatyczne pominięte). */
+const wordsOf = (s: Session<W>) => s.items.flatMap((i) => (i.kind === 'grammar' ? [] : [i.word]))
 
 describe('sesja z planu dnia', () => {
   it('nowe słowo zaczyna od karty, a nie od sprawdzianu', () => {
@@ -88,7 +95,7 @@ describe('sesja z planu dnia', () => {
     let guard = 0
     for (let item = currentItem(s); item; item = currentItem(s)) {
       if (item.kind === 'intro') introNext(s, item.word)
-      else answerItem(s, item.word, p, 'good', TODAY)
+      else if (item.kind === 'word') answerItem(s, item.word, p, 'good', TODAY)
       expect(guard++).toBeLessThan(50)
     }
     expect([s.answeredCount, s.correctCount, sessionAccuracy(s)]).toEqual([5, 5, 100])
@@ -104,7 +111,7 @@ describe('sesja z planu dnia', () => {
     const s = startPlan(p, 5, 10)
     for (let item = currentItem(s); item; item = currentItem(s)) {
       if (item.kind === 'intro') introNext(s, item.word)
-      else answerItem(s, item.word, p, 'good', TODAY)
+      else if (item.kind === 'word') answerItem(s, item.word, p, 'good', TODAY)
     }
     const next = dailyPlan(pool, p, { today: TODAY, rng: seeded(2), newPerDay: 10, sessionLen: 5 })
     expect([next.done, next.new.length, next.reviews.length]).toEqual([false, 5, 0])
@@ -154,7 +161,7 @@ describe('„już to znam” i cofnięcie', () => {
   it('słowo dostaje długi interwał, a na jego miejsce dochodzi kolejne nowe', () => {
     const p = prog()
     const s = startPlan(p)
-    const before = new Set(s.items.map((i) => i.word.id))
+    const before = new Set(wordsOf(s).map((w) => w.id))
     const first = (currentItem(s) as { word: W }).word
     introKnown(s, first, pool, p, { today: TODAY, rng: seeded(8) })
 
@@ -227,11 +234,11 @@ describe('„już to znam” i cofnięcie', () => {
       expect(item?.kind).toBe('intro')
       introKnown(s, (item as { word: W }).word, pool, p, { today: TODAY, rng })
     }
-    const ids = s.items.map((i) => i.word.id)
+    const ids = wordsOf(s).map((w) => w.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids).toHaveLength(30)
     // Poziomy rosną: najpierw całe A2, dopiero potem B1.
-    const levels = s.items.map((i) => i.word.level)
+    const levels = wordsOf(s).map((w) => w.level)
     expect(levels.lastIndexOf('A2')).toBeLessThan(levels.indexOf('B1'))
   })
 })
@@ -261,5 +268,119 @@ describe('pozostałe rodzaje sesji', () => {
     for (let i = 0; i < 200; i++) seenModes.add(pickMode('mixed', rng))
     expect([...seenModes].sort()).toEqual(['flashcards', 'gap', 'typing'])
     expect(pickMode('gap', rng)).toBe('gap')
+  })
+
+  it('odsłuch to osobny tryb; „Wszystko + gramatyka” pokazuje słowa jako fiszki', () => {
+    const rng = seeded(5)
+    expect(pickMode('listening', rng)).toBe('listening')
+    // Jak w wersji okienkowej: `_mode_for` zwraca „everything”, a `next_item`
+    // traktuje to jak fiszkę. Różnorodność dają wplecione zadania gramatyczne.
+    for (let i = 0; i < 20; i++) expect(pickMode('everything', rng)).toBe('flashcards')
+  })
+})
+
+describe('tryb „Wszystko + gramatyka”: zadania gramatyczne w sesji słówek', () => {
+  const topics: Topic[] = prepGrammar(
+    ['czasy', 'modalne', 'warunkowe', 'przedimki'].map((id) => ({
+      id,
+      title: id.toUpperCase(),
+      exercises: Array.from({ length: 6 }, (_, i) => ({
+        type: 'type',
+        q: `${id} _____ ${i}`,
+        answer: `odp${i}`,
+        why: 'bo tak',
+      })),
+    })),
+  )
+  const opts = { today: TODAY, rng: seeded(12) }
+
+  it('jedno zadanie na trzy pozycje sesji, najwyżej dwa z jednego tematu', () => {
+    const picks = pickGrammar(topics, prog(), 15, opts)
+    expect(picks).toHaveLength(5)
+    const perTopic = new Map<string, number>()
+    for (const p of picks) perTopic.set(p.topic.id, (perTopic.get(p.topic.id) ?? 0) + 1)
+    expect(Math.max(...perTopic.values())).toBe(2)
+    expect(new Set(picks.map((p) => p.ex.id)).size).toBe(5)
+    expect(picks.every((p) => p.ex.topic === p.topic.id)).toBe(true)
+  })
+
+  it('krótka sesja też dostaje jedno zadanie do wyboru; brak tematów — żadnego', () => {
+    expect(pickGrammar(topics, prog(), 2, opts)).toHaveLength(1)
+    expect(pickGrammar(topics, prog(), 0, opts)).toHaveLength(1)
+    expect(pickGrammar([], prog(), 15, opts)).toEqual([])
+  })
+
+  it('gdy tematów jest za mało, bierze tyle, ile jest (po dwa z każdego)', () => {
+    expect(pickGrammar(topics.slice(0, 2), prog(), 30, opts)).toHaveLength(4)
+  })
+
+  it('zadania nowe przed już zrobionymi (jak w module gramatyki)', () => {
+    const one = topics.slice(0, 1)
+    const p = prog()
+    for (const i of [0, 1, 2, 3]) recordAnswer(p, `czasy#${i}`, true, TODAY) // zrobione, termin jutro
+    const picks = pickGrammar(one, p, 6, opts)
+    expect(picks.map((x) => x.ex.id).sort()).toEqual(['czasy#4', 'czasy#5'])
+  })
+
+  it('co trzecia pozycja to gramatyka: po trzecim, szóstym i dziewiątym słowie', () => {
+    const items = wordItems(pool.slice(0, 9))
+    const picks = pickGrammar(topics, prog(), items.length, opts)
+    const mixed = interleaveGrammar(items, picks)
+    expect(mixed.map((i) => i.kind)).toEqual([
+      'word', 'word', 'word', 'grammar',
+      'word', 'word', 'word', 'grammar',
+      'word', 'word', 'word', 'grammar',
+    ])
+    expect(mixed.filter((i) => i.kind !== 'grammar')).toEqual(items) // słowa w tej samej kolejności
+  })
+
+  it('sesja krótsza niż trzy pozycje zostaje bez gramatyki', () => {
+    const items = wordItems(pool.slice(0, 2))
+    expect(interleaveGrammar(items, pickGrammar(topics, prog(), 2, opts))).toEqual(items)
+  })
+
+  it('zadań gramatycznych nie przybywa, gdy sesja jest dłuższa niż wybranych zadań', () => {
+    const items = wordItems(pool.slice(0, 12))
+    const mixed = interleaveGrammar(items, pickGrammar(topics, prog(), 3, opts)) // 1 zadanie
+    expect(mixed.filter((i) => i.kind === 'grammar')).toHaveLength(1)
+    expect(mixed[3]?.kind).toBe('grammar')
+  })
+
+  it('wynik zadania liczy się do sesji, ale błąd nie wraca i nie trafia do „Przećwicz błędy”', () => {
+    const items = interleaveGrammar(wordItems(pool.slice(0, 3)), pickGrammar(topics, prog(), 3, opts))
+    const s = beginSession(items)
+    const p = prog()
+    for (const w of pool.slice(0, 3)) answerItem(s, w, p, 'good', TODAY)
+    expect(currentItem(s)?.kind).toBe('grammar')
+    answerGrammarItem(s, false)
+    expect([s.answeredCount, s.correctCount, s.pos]).toEqual([4, 3, 4])
+    expect(s.items).toHaveLength(4)
+    expect(s.missed).toEqual([])
+    expect(currentItem(s)).toBeNull()
+    expect(sessionAccuracy(s)).toBe(75)
+  })
+
+  it('nowe słowo wraca po trzech INNYCH zadaniach — gramatyka też się liczy', () => {
+    const p = prog()
+    const items = interleaveGrammar(planItems(pool.slice(0, 6), p), pickGrammar(topics, p, 6, opts))
+    const s = beginSession(items, 'plan')
+    expect(kinds(s).slice(0, 4).map((k) => k.split(':')[0])).toEqual(['intro', 'intro', 'intro', 'grammar'])
+    introNext(s, pool[0] as W)
+    // Kolejka: [karta w00] karta w01, karta w02, gramatyka, → w00 do sprawdzenia
+    expect(s.items[4]).toEqual({ kind: 'word', word: pool[0] })
+    expect(s.items[3]?.kind).toBe('grammar')
+  })
+
+  it('„już to znam” w sesji z gramatyką: słowo zastępcze dochodzi, zadania zostają', () => {
+    const p = prog()
+    const items = interleaveGrammar(planItems(pool.slice(0, 3), p), pickGrammar(topics, p, 3, opts))
+    const s = beginSession(items, 'plan')
+    introKnown(s, pool[0] as W, pool, p, { today: TODAY, rng: seeded(8) })
+    expect(s.items).toHaveLength(5)
+    expect(s.items[4]?.kind).toBe('intro')
+    expect(wordsOf(s).map((w) => w.id)).not.toContain(undefined)
+    expect(new Set(wordsOf(s).map((w) => w.id)).size).toBe(4)
+    undoKnown(s, p)
+    expect(kinds(s).map((k) => k.split(':')[0])).toEqual(['intro', 'intro', 'intro', 'intro', 'grammar'])
   })
 })

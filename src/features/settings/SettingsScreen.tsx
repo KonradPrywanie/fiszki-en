@@ -13,6 +13,8 @@ import {
   NUM_OPTIONS_CHOICES,
   SESSION_LEN_CHOICES,
   SPEED_CHOICES,
+  usesDirection,
+  usesGapOptions,
   type Direction,
   type StageChoice,
 } from '@/domain/settings'
@@ -117,6 +119,8 @@ export function SettingsScreen() {
   const [perDay, days] = planForecast(unseen, settings.new_per_day)
   const groups = useMemo(() => groupedCategories(store.categories), [store.categories])
   const { mode } = settings
+  // „Odsłuch i wpisz” tylko tam, gdzie przeglądarka potrafi czytać na głos.
+  const modes = MODE_CHOICES.filter(([m]) => m !== 'listening' || speechAvailable())
 
   return (
     <Screen
@@ -137,7 +141,23 @@ export function SettingsScreen() {
       <div className="flex flex-col gap-3">
         <Card className="divide-y divide-line-soft px-4 py-1">
           <h2 className="py-3 font-semibold text-ink">Ustawienia sesji</h2>
-          <ChipGroup label="Tryb zadań" value={mode} options={MODE_CHOICES} onChange={(v) => set({ mode: v })} />
+          <ChipGroup label="Tryb zadań" value={mode} options={modes} onChange={(v) => set({ mode: v })} />
+          {mode === 'listening' ? (
+            <p className="pb-3 text-sm text-dim">
+              Aplikacja czyta słowo na głos, a Ty wpisujesz je po angielsku. Wymaga dźwięku
+              i angielskiego głosu w telefonie.
+            </p>
+          ) : null}
+          {mode === 'everything' ? (
+            <p className="pb-3 text-sm text-dim">
+              Słówka jako fiszki, a co trzecia pozycja sesji to zadanie gramatyczne. Gramatyka ma
+              własny harmonogram powtórek.{' '}
+              {store.grammarStatus === 'loading' ? 'Pobieram ćwiczenia gramatyczne…' : null}
+              {store.grammarStatus === 'error'
+                ? 'Nie udało się pobrać ćwiczeń gramatycznych — sprawdź połączenie; do tego czasu sesje idą bez gramatyki.'
+                : null}
+            </p>
+          ) : null}
           <ChipGroup label="Etap" value={settings.stage} options={STAGE_CHOICES} onChange={(v) => set({ stage: v })} />
           <div className="py-3">
             <label htmlFor="kategoria" className="mb-2 block text-sm font-semibold text-ink">
@@ -163,7 +183,7 @@ export function SettingsScreen() {
           </div>
           <ChipGroup label="Poziom" value={settings.level} options={LEVEL_CHOICES} onChange={(v) => set({ level: v })} />
           {/* Kierunek tylko tam, gdzie ma sens; opcje w luce tylko dla luk i trybu mieszanego. */}
-          {mode !== 'gap' ? (
+          {usesDirection(mode) ? (
             <ChipGroup
               label="Kierunek"
               value={settings.direction}
@@ -171,7 +191,7 @@ export function SettingsScreen() {
               onChange={(v) => set({ direction: v })}
             />
           ) : null}
-          {mode === 'gap' || mode === 'mixed' ? (
+          {usesGapOptions(mode) ? (
             <ChipGroup
               label="Opcje w luce"
               value={settings.num_options}

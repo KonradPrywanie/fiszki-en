@@ -18,6 +18,7 @@ import { plural } from '@/lib/format'
 const KIND_LABEL: Record<ImportPayload['kind'], string> = {
   backup: 'kopia postępu z aplikacji przeglądarkowej',
   'desktop-progress': 'progress.json z wersji okienkowej',
+  'desktop-grammar': 'grammar_progress.json (postęp gramatyki) z wersji okienkowej',
   'desktop-activity': 'activity.json (dziennik aktywności) z wersji okienkowej',
 }
 
@@ -87,7 +88,9 @@ export function DataCard() {
       const result = await store.applyImport(pending.payload, strategy)
       const detail =
         pending.payload.progress === null
-          ? 'Dziennik aktywności wczytany.'
+          ? pending.payload.grammar
+            ? `Postęp gramatyki wczytany: ${result.grammar} ${plural(result.grammar, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')}.`
+            : 'Dziennik aktywności wczytany.'
           : strategy === 'replace'
             ? `Postęp zastąpiony: ${words(result.words)}.`
             : `Postęp scalony: doszło ${result.added}, zaktualizowano ${result.updated}, ` +
@@ -166,6 +169,12 @@ export function DataCard() {
                       'nieczytelnych wpisów',
                     )}.`
                   : ''}
+              </div>
+            ) : null}
+            {pending.payload.grammar && pending.payload.grammar.size > 0 ? (
+              <div>
+                Gramatyka: postęp dla {pending.payload.grammar.size}{' '}
+                {plural(pending.payload.grammar.size, 'ćwiczenia', 'ćwiczeń', 'ćwiczeń')}.
               </div>
             ) : null}
             {pending.payload.activity ? (

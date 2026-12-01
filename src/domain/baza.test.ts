@@ -185,7 +185,7 @@ describe('dane aplikacji a źródło (public/data ↔ C:\\AI\\Angielski\\data)',
     const grammar = readGrammar()
     expect(meta.counts.grammar_topics).toBe(grammar.length)
     expect(meta.counts.grammar_exercises).toBe(
-      grammar.reduce((n, t) => n + t.exercises.length, 0),
+      grammar.reduce((n, t) => n + (t.exercises ?? []).length, 0),
     )
     expect(meta.counts.texts).toBe(readData<unknown[]>('texts.json').length)
   })

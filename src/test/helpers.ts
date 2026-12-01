@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { addDays } from '@/domain/dates'
+import type { RawTopic } from '@/domain/grammar'
 import { mulberry32 } from '@/domain/rng'
 import type { Progress, RawWord, Rng, WordState } from '@/domain/types'
 
@@ -53,19 +54,7 @@ export function readWords(): RawWord[] {
   return readData<RawWord[]>('words.json')
 }
 
-export interface GrammarExercise {
-  type: string
-  q: string
-  answer: string
-  accept?: string[]
-  options?: string[]
-}
-
-export interface GrammarTopic {
-  id: string
-  exercises: GrammarExercise[]
-}
-
-export function readGrammar(): GrammarTopic[] {
-  return readData<GrammarTopic[]>('grammar.json')
+/** Gramatyka w kształcie z pliku (bez identyfikatorów ćwiczeń — te nadaje `prepGrammar`). */
+export function readGrammar(): RawTopic[] {
+  return readData<RawTopic[]>('grammar.json')
 }

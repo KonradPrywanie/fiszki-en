@@ -1,13 +1,15 @@
 /**
  * Baza w przeglądarce (IndexedDB przez Dexie).
  *
- * Trzy tabele — odpowiedniki trzech plików wersji okienkowej:
+ * Cztery tabele — odpowiedniki plików wersji okienkowej:
  *
- *   progress  ← progress.json   wiersz = stan jednego słowa (te same pola:
- *                               ivl, rep, ef, due, last, first, known,
- *                               correct, wrong) + `id` hasła jako klucz
- *   activity  ← activity.json   wiersz = dzień i liczba odpowiedzi
- *   kv        ← settings.json   ustawienia pod kluczem `settings`
+ *   progress  ← progress.json          wiersz = stan jednego słowa (te same
+ *                                      pola: ivl, rep, ef, due, last, first,
+ *                                      known, correct, wrong) + `id` hasła
+ *   grammar   ← grammar_progress.json  to samo dla ćwiczeń gramatycznych;
+ *                                      `id` = `temat#numer`
+ *   activity  ← activity.json          wiersz = dzień i liczba odpowiedzi
+ *   kv        ← settings.json          ustawienia pod kluczem `settings`
  *
  * ZMIANA STRUKTURY = NOWA WERSJA. Każda zmiana tabel lub indeksów wymaga
  * nowego bloku `.version(n).stores(...)` (z `.upgrade()` gdy trzeba przepisać
@@ -35,15 +37,23 @@ export interface KvRow {
 
 export class FiszkiDb extends Dexie {
   progress!: Table<ProgressRow, string>
+  grammar!: Table<ProgressRow, string>
   activity!: Table<ActivityRow, string>
   kv!: Table<KvRow, string>
 
   constructor(name = 'fiszki-en') {
     super(name)
+    // Wersja 1 (2026-12-01, etap 1): słówka, aktywność, ustawienia.
     this.version(1).stores({
       progress: 'id',
       activity: 'date',
       kv: 'key',
+    })
+    // Wersja 2: postęp ćwiczeń gramatycznych (tryb „Wszystko + gramatyka”).
+    // Wymieniamy tylko nową tabelę — pozostałe Dexie przenosi bez zmian,
+    // razem z danymi z wersji 1.
+    this.version(2).stores({
+      grammar: 'id',
     })
   }
 }

@@ -8,7 +8,7 @@ import { AppStore } from './app/store'
 import { db } from './db/db'
 import { requestPersistentStorage } from './db/persist'
 import { todayIso } from './lib/clock'
-import { installSpeechUnlock } from './lib/speech'
+import { installSpeechUnlock, speechAvailable } from './lib/speech'
 import './styles.css'
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -24,7 +24,13 @@ async function fetchJson(url: string): Promise<unknown> {
 
 // Jedyne miejsce, w którym aplikacja sięga po zegar i losowość — logika
 // w `domain/` dostaje je stąd.
-const store = new AppStore({ db, rng: Math.random, today: todayIso, fetchJson })
+const store = new AppStore({
+  db,
+  rng: Math.random,
+  today: todayIso,
+  fetchJson,
+  canSpeak: speechAvailable,
+})
 void store.init()
 
 // Aplikacja zostawiona na noc: po powrocie „dziś” jest już innym dniem,

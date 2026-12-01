@@ -1,23 +1,26 @@
 /**
- * Ekrany zadań: karta „Nowe słowo”, fiszka, luka i wpisywanie — odpowiedniki
- * `show_intro`, `show_flashcard`, `show_gap` i `show_type_screen` z `app.py`.
+ * Ekrany zadań: karta „Nowe słowo”, fiszka, luka, wpisywanie (także ze słuchu)
+ * i zadanie gramatyczne — odpowiedniki `show_intro`, `show_flashcard`,
+ * `show_gap`, `show_type_screen` i `show_exercise` z `app.py`.
  * Napisy i kolejność zdarzeń są takie same jak w wersji okienkowej; układ jest
  * pod wąski ekran i palec (przyciski decyzji przypięte na dole).
  */
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useStore } from '@/app/StoreContext'
 import type { View } from '@/app/store'
 import { Button } from '@/components/ui'
 import { checkTyped, synonymAnswer } from '@/domain/answers'
+import { DIFF_LABELS, EXERCISE_KINDS, exDiff, fullSentence, type Difficulty } from '@/domain/grammar'
 import { nextIntervals } from '@/domain/sm2'
 import type { Grade } from '@/domain/types'
 import { ivlShort, ivlWhen } from '@/lib/format'
-import { speak } from '@/lib/speech'
+import { speak, speakSlow } from '@/lib/speech'
 import { useKeys } from '@/lib/useKeys'
 import {
   BigWord,
   Divider,
   Example,
+  OptionList,
   PosLabel,
   SessionFrame,
   SpeakButtons,
@@ -192,6 +195,7 @@ export function FlashcardTask({ view }: { view: ViewOf<'flashcard'> }) {
  *
  * Odpowiedź jest już zapisana jako „dobrze” — „Dalej” niczego nie zmienia.
  * „Trudne” i „Łatwe” zamieniają ocenę i od razu przechodzą do kolejnego zadania.
+ * Bez interwałów (błędna odpowiedź albo zadanie gramatyczne) zostaje samo „Dalej”.
  */
 function AfterAnswerButtons({ intervals }: { intervals: Record<Grade, number> | null }) {
   const store = useStore()
@@ -289,38 +293,7 @@ export function GapTask({ view }: { view: ViewOf<'gap'> }) {
         </button>
       )}
 
-      <div className="flex flex-col gap-2">
-        {item.options.map((option, i) => {
-          const isAnswer = chosen !== null && option === item.answer
-          const isWrongPick = chosen !== null && option === chosen && option !== item.answer
-          const tone = isAnswer
-            ? 'border-ok-500 bg-ok-50 font-semibold'
-            : isWrongPick
-              ? 'border-bad-500 bg-bad-50'
-              : 'border-line-soft bg-surface active:bg-brand-50'
-          const badge = isAnswer
-            ? 'border-ok-600 bg-ok-600 text-white'
-            : isWrongPick
-              ? 'border-bad-500 bg-bad-500 text-white'
-              : 'border-line text-faint'
-          return (
-            <button
-              key={option}
-              type="button"
-              disabled={chosen !== null}
-              onClick={() => choose(option)}
-              className={`flex min-h-14 items-center gap-3 rounded-xl border px-4 text-left text-[17px] text-ink ${tone}`}
-            >
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${badge}`}
-              >
-                {isAnswer ? '✓' : isWrongPick ? '✕' : i + 1}
-              </span>
-              <span className="min-w-0 break-words">{option}</span>
-            </button>
-          )
-        })}
-      </div>
+      <OptionList options={item.options} answer={item.answer} chosen={chosen} onChoose={choose} />
 
       {outcome ? (
         <p
@@ -335,14 +308,33 @@ export function GapTask({ view }: { view: ViewOf<'gap'> }) {
 }
 
 // ---------------------------------------------------------------------------
-// Wpisywanie
+// Wpisywanie / Odsłuch i wpisz
 // ---------------------------------------------------------------------------
+/** Wspólne cechy pól, w które wpisuje się odpowiedź: bez podpowiedzi klawiatury. */
+const ANSWER_FIELD = {
+  enterKeyHint: 'done',
+  autoCapitalize: 'none',
+  autoCorrect: 'off',
+  autoComplete: 'off',
+  spellCheck: false,
+} as const
+
+function fieldTone(correct: boolean | null): string {
+  if (correct === null) return 'border-line bg-bg focus:border-brand-500'
+  return correct ? 'border-ok-500 bg-ok-50' : 'border-bad-500 bg-bad-50'
+}
+
 export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
   const store = useStore()
-  const { word } = view
-  const enToPl = view.direction === 'en_pl'
-  const prompt = enToPl ? word.en : word.pl.join(', ')
+  const { word, listening } = view
+  // Co pokazujemy, czego oczekujemy, w jakim języku wpisujemy.
+  const enToPl = !listening && view.direction === 'en_pl'
   const expected = enToPl ? word.pl : [word.en]
+  const ask = listening
+    ? 'Wpisz usłyszane słowo po angielsku'
+    : enToPl
+      ? 'Wpisz tłumaczenie (polski)'
+      : 'Wpisz słowo po angielsku'
   const [typed, setTyped] = useState('')
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   // Synonim („baggage” przy haśle „luggage”) ma sens tylko wtedy, gdy wpisujemy
@@ -353,6 +345,10 @@ export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
 
   useEffect(() => {
     inputRef.current?.focus()
+    // W odsłuchu słowo czytamy zawsze — bez tego zadanie nie ma treści —
+    // niezależnie od ustawienia „Czytaj słowo automatycznie”.
+    if (listening) speak(word.en, store.settings)
+    // Raz, przy pokazaniu zadania.
   }, [])
 
   const submit = (event?: FormEvent) => {
@@ -363,7 +359,13 @@ export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
     // Inne poprawne słowo o tym samym polskim znaczeniu (bagaż → „baggage”
     // zamiast „luggage”) to nie błąd. Nic nie zapisujemy w postępie, tylko
     // prosimy o drugą próbę z podpowiedzią pierwszej litery.
-    if (!correct && !enToPl && !synonymUsed && synonymAnswer(typed, word, store.plIndex)) {
+    const expectEnglishFromPolish = !listening && !enToPl
+    if (
+      !correct &&
+      expectEnglishFromPolish &&
+      !synonymUsed &&
+      synonymAnswer(typed, word, store.plIndex)
+    ) {
       setSynonymUsed(true)
       setSynonymNote(
         `„${typed.trim()}” też pasuje, ale szukam innego słowa — zaczyna się na „${word.en.slice(0, 1)}”.`,
@@ -385,15 +387,16 @@ export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
 
   // W tym ekranie pole tekstowe ma fokus, więc skróty MUSZĄ być z Ctrl —
   // zwykłe „p”/„s” wpisywałyby się do odpowiedzi.
+  const canSpeakWord = listening || enToPl || outcome !== null
   useKeys({
-    'ctrl+p': enToPl || outcome ? () => speak(word.en, store.settings) : null,
+    'ctrl+p': canSpeakWord ? () => speak(word.en, store.settings) : null,
     'ctrl+s': outcome ? () => speak(word.example, store.settings) : null,
   })
 
   return (
     <SessionFrame
       view={view}
-      subtitle={taskSubtitle('Wpisz tłumaczenie', word)}
+      subtitle={taskSubtitle(listening ? 'Odsłuchaj i wpisz' : 'Wpisz tłumaczenie', word)}
       footer={
         outcome ? (
           <AfterAnswerButtons intervals={outcome.intervals} />
@@ -405,20 +408,44 @@ export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
       }
     >
       <TaskCard>
-        <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
-          {enToPl ? 'Angielski' : 'Polski'}
-        </div>
-        <BigWord text={prompt} />
-        <PosLabel pos={word.pos} />
-        {enToPl ? (
-          <div className="mt-2">
-            <SpeakButtons text={word.en} label="Wymowa" />
-          </div>
-        ) : null}
+        {listening ? (
+          <>
+            <button
+              type="button"
+              onClick={() => speak(word.en, store.settings)}
+              aria-label="Odtwórz słowo ponownie"
+              className="flex h-24 w-24 items-center justify-center rounded-full bg-brand-50 text-5xl active:bg-brand-100"
+            >
+              🔊
+            </button>
+            <p className="text-sm text-faint">Naciśnij, aby odsłuchać ponownie</p>
+            <div className="mt-1 flex flex-wrap justify-center gap-2">
+              <Button kind="ghost" size="sm" onClick={() => speak(word.en, store.settings)}>
+                ▶ Odtwórz
+              </Button>
+              <Button kind="ghost" size="sm" onClick={() => speakSlow(word.en, store.settings)}>
+                🐢 Wolniej
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="text-[11px] font-medium uppercase tracking-wider text-faint">
+              {enToPl ? 'Angielski' : 'Polski'}
+            </div>
+            <BigWord text={enToPl ? word.en : word.pl.join(', ')} />
+            <PosLabel pos={word.pos} />
+            {enToPl ? (
+              <div className="mt-2">
+                <SpeakButtons text={word.en} label="Wymowa" />
+              </div>
+            ) : null}
+          </>
+        )}
 
         <form onSubmit={submit} className="mt-4 flex w-full max-w-sm flex-col items-center gap-2">
           <label htmlFor="odpowiedz" className="text-sm text-dim">
-            {enToPl ? 'Wpisz tłumaczenie (polski)' : 'Wpisz słowo po angielsku'}
+            {ask}
           </label>
           <input
             id="odpowiedz"
@@ -429,19 +456,8 @@ export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
             lang={enToPl ? 'pl' : 'en'}
             type="text"
             inputMode="text"
-            enterKeyHint="done"
-            autoCapitalize="none"
-            autoCorrect="off"
-            autoComplete="off"
-            spellCheck={false}
-            className={
-              'w-full rounded-xl border-2 px-3 py-3 text-center text-xl text-ink outline-none ' +
-              (outcome === null
-                ? 'border-line bg-bg focus:border-brand-500'
-                : outcome.correct
-                  ? 'border-ok-500 bg-ok-50'
-                  : 'border-bad-500 bg-bad-50')
-            }
+            {...ANSWER_FIELD}
+            className={`w-full rounded-xl border-2 px-3 py-3 text-center text-xl text-ink outline-none ${fieldTone(outcome ? outcome.correct : null)}`}
           />
         </form>
 
@@ -463,12 +479,181 @@ export function TypingTask({ view }: { view: ViewOf<'typing'> }) {
               {expected.join(' / ')}
             </div>
             {word.example ? <p className="mt-1 text-[15px] italic text-dim">„{word.example}”</p> : null}
+            {listening ? <p className="text-sm text-faint">PL: {word.pl.join(', ')}</p> : null}
             <div className="mt-2">
               <SpeakButtons text={word.example} label="Zdanie" />
             </div>
           </>
         ) : null}
       </TaskCard>
+    </SessionFrame>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Zadanie gramatyczne (tryb „Wszystko + gramatyka”)
+// ---------------------------------------------------------------------------
+const DIFF_TONE: Record<Difficulty, string> = {
+  easy: 'border-ok-600 text-ok-600',
+  medium: 'border-brand-500 text-brand-500',
+  hard: 'border-bad-500 text-bad-500',
+}
+
+/**
+ * Zadanie gramatyczne wplecione w sesję słówek: „wybierz formę”, „wpisz formę”
+ * albo „popraw błąd w zdaniu”.
+ *
+ * Po KAŻDEJ odpowiedzi pokazujemy pełne poprawne zdanie i wyjaśnienie po polsku,
+ * dlaczego ta forma jest właściwa — to najważniejsza część nauki gramatyki.
+ * Ocena jest tylko dobrze / źle (bez „trudne” i „łatwe”) i trafia do osobnego
+ * harmonogramu powtórek gramatyki.
+ */
+export function GrammarTask({ view }: { view: ViewOf<'grammar'> }) {
+  const store = useStore()
+  const { ex, topic, options } = view
+  const isChoice = ex.type === 'choice'
+  const isFix = ex.type === 'fix'
+  const diff = exDiff(ex)
+  const full = fullSentence(ex)
+  const [typed, setTyped] = useState('')
+  const [given, setGiven] = useState<string | null>(null)
+  const [correct, setCorrect] = useState<boolean | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const focusField = () => (isFix ? areaRef.current : inputRef.current)?.focus()
+
+  useEffect(() => {
+    if (!isChoice) focusField()
+    // Raz, przy pokazaniu zadania.
+  }, [])
+
+  const answer = (value: string) => {
+    if (correct !== null) return
+    const ok = store.answerGrammar(value)
+    if (ok === null) return
+    setGiven(value)
+    setCorrect(ok)
+    if (store.settings.auto_speak) speak(full, store.settings)
+  }
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault()
+    answer(typed)
+  }
+  // W polu wielowierszowym Enter sprawdza odpowiedź, zamiast łamać linię.
+  const onAreaKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      submit()
+    }
+  }
+
+  const optionKeys = Object.fromEntries(
+    (isChoice ? options : []).map((option, i) => [
+      String(i + 1),
+      correct === null ? () => answer(option) : null,
+    ]),
+  )
+  useKeys({
+    ...optionKeys,
+    'ctrl+s': correct !== null ? () => speak(full, store.settings) : null,
+  })
+
+  const kind =
+    ex.type === 'choice' || ex.type === 'type' || ex.type === 'fix' ? EXERCISE_KINDS[ex.type] : ''
+  const fieldClass = `w-full rounded-xl border-2 px-3 py-3 text-lg text-ink outline-none ${fieldTone(correct)}`
+
+  return (
+    <SessionFrame
+      view={view}
+      subtitle={`${topic.title} · ${kind}`}
+      badge={
+        <span className={`rounded-full border bg-surface px-2 py-0.5 text-[11px] font-bold ${DIFF_TONE[diff]}`}>
+          {DIFF_LABELS[diff]}
+        </span>
+      }
+      footer={
+        correct !== null ? (
+          <AfterAnswerButtons intervals={null} />
+        ) : isChoice ? undefined : (
+          <Button className="w-full" onClick={() => submit()}>
+            Sprawdź
+          </Button>
+        )
+      }
+    >
+      <section className="rounded-2xl border border-line-soft bg-surface px-5 py-5">
+        <p className="text-lg leading-relaxed text-ink">{ex.q}</p>
+        {isFix ? (
+          <p className="mt-2 text-sm text-faint">To zdanie zawiera błąd — wpisz je poprawnie.</p>
+        ) : null}
+      </section>
+
+      {isChoice ? (
+        <OptionList options={options} answer={ex.answer ?? ''} chosen={given} onChoose={answer} />
+      ) : (
+        <form onSubmit={submit} className="flex flex-col gap-2">
+          <label htmlFor="forma" className="sr-only">
+            {isFix ? 'Poprawne zdanie' : 'Brakująca forma'}
+          </label>
+          {isFix ? (
+            <textarea
+              id="forma"
+              ref={areaRef}
+              rows={3}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={onAreaKey}
+              disabled={correct !== null}
+              lang="en"
+              {...ANSWER_FIELD}
+              className={fieldClass}
+            />
+          ) : (
+            <input
+              id="forma"
+              ref={inputRef}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              disabled={correct !== null}
+              lang="en"
+              type="text"
+              inputMode="text"
+              {...ANSWER_FIELD}
+              className={fieldClass}
+            />
+          )}
+          {isFix && correct === null && typed === '' ? (
+            // Na telefonie przepisywanie całego zdania to głównie walka
+            // z klawiaturą. Zdanie do poprawienia można wstawić jednym
+            // dotknięciem — niepoprawione i tak nie przejdzie.
+            <button
+              type="button"
+              onClick={() => {
+                setTyped(ex.q ?? '')
+                focusField()
+              }}
+              className="min-h-10 self-start rounded-full border border-line bg-surface px-4 text-sm font-semibold text-brand-700"
+            >
+              Wstaw zdanie do poprawienia
+            </button>
+          ) : null}
+        </form>
+      )}
+
+      {correct !== null ? (
+        <>
+          <p role="status" className={`px-1 font-semibold ${correct ? 'text-ok-600' : 'text-bad-500'}`}>
+            {correct ? 'Dobrze!' : `Poprawnie: ${ex.answer}`}
+          </p>
+          <section className="flex flex-col gap-3 rounded-2xl border border-line-soft bg-surface px-5 py-4">
+            <p className="text-[17px] font-semibold text-ink">{full}</p>
+            {ex.why ? <p className="text-[15px] leading-relaxed text-dim">{ex.why}</p> : null}
+            <div className="flex">
+              <SpeakButtons text={full} label="Zdanie" />
+            </div>
+          </section>
+        </>
+      ) : null}
     </SessionFrame>
   )
 }

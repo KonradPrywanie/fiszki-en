@@ -6,7 +6,13 @@
  * po cichu nadpisać postępu.
  */
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, clampSettings } from './settings'
+import {
+  DEFAULT_SETTINGS,
+  MODE_CHOICES,
+  clampSettings,
+  usesDirection,
+  usesGapOptions,
+} from './settings'
 import { isDue, isLearned, recordAnswer, seen } from './sm2'
 import {
   BACKUP_APP,
@@ -226,8 +232,9 @@ describe('ustawienia', () => {
       session_len: 25, level: 'B2', stage: 2, scale: 110, tts_voice: 'windows:Microsoft Zira Desktop',
       tts_speed: 'fast', daily_goal: 30, new_per_day: 7, read_mode: 'gaps',
     }
-    expect(clampSettings(desktop, ['daily', 'law'])).toEqual({
-      mode: 'mixed', // „Odsłuch i wpisz” jeszcze nie istnieje w przeglądarce
+    // Przeglądarka bez syntezy mowy: „Odsłuch i wpisz” nie ma sensu → „Mieszane”.
+    expect(clampSettings(desktop, ['daily', 'law'], { canListen: false })).toEqual({
+      mode: 'mixed',
       category: 'all',
       direction: 'pl_en',
       num_options: 5,
@@ -239,5 +246,69 @@ describe('ustawienia', () => {
       tts_speed: 'fast',
       auto_speak: true,
     })
+  })
+
+  it('tryby z wersji okienkowej: odsłuch zostaje, gdy przeglądarka czyta; „Wszystko + gramatyka” zawsze', () => {
+    expect(clampSettings({ mode: 'listening' }, [], { canListen: true }).mode).toBe('listening')
+    expect(clampSettings({ mode: 'listening' }, []).mode).toBe('listening')
+    expect(clampSettings({ mode: 'listening' }, [], { canListen: false }).mode).toBe('mixed')
+    expect(clampSettings({ mode: 'everything' }, [], { canListen: false }).mode).toBe('everything')
+    expect(clampSettings({ mode: 'nieznany' }, []).mode).toBe('mixed')
+  })
+
+  it('kierunek i liczba opcji są pokazywane tylko tam, gdzie mają znaczenie', () => {
+    const direction = MODE_CHOICES.filter(([m]) => usesDirection(m)).map(([m]) => m)
+    const options = MODE_CHOICES.filter(([m]) => usesGapOptions(m)).map(([m]) => m)
+    expect(direction).toEqual(['flashcards', 'typing', 'mixed', 'everything'])
+    expect(options).toEqual(['gap', 'mixed'])
+    expect(MODE_CHOICES.map(([, label]) => label)).toEqual([
+      'Fiszki', 'Uzupełnianie luk', 'Wpisywanie', 'Odsłuch i wpisz', 'Mieszane', 'Wszystko + gramatyka',
+    ])
+  })
+})
+
+describe('postęp gramatyki w plikach', () => {
+  /** Tak wygląda `grammar_progress.json` wersji okienkowej: klucze `temat#numer`. */
+  const DESKTOP_GRAMMAR = {
+    'present_perfect#0': {
+      last: '2026-03-15', correct: 2, wrong: 0, ivl: 6, rep: 2, ef: 2.5, due: '2026-03-21',
+      first: '2026-03-14',
+    },
+    'present_perfect#7': {
+      last: '2026-03-16', correct: 0, wrong: 1, ivl: 0, rep: 0, ef: 2.18, due: '2026-03-16',
+      first: '2026-03-16',
+    },
+  }
+
+  it('grammar_progress.json jest rozpoznawany po kluczach i nie miesza się ze słówkami', () => {
+    const payload = parseImportFile(JSON.stringify(DESKTOP_GRAMMAR))
+    expect(payload.kind).toBe('desktop-grammar')
+    expect(payload.progress).toBeNull()
+    expect(plain(payload.grammar ?? prog())).toEqual(DESKTOP_GRAMMAR)
+  })
+
+  it('progress.json nadal jest postępem słówek (pole grammar puste)', () => {
+    const payload = parseImportFile(JSON.stringify(DESKTOP_PROGRESS))
+    expect(payload.kind).toBe('desktop-progress')
+    expect(payload.grammar).toBeNull()
+  })
+
+  it('kopia zawiera postęp gramatyki i oddaje go przy imporcie', () => {
+    const words = progressFromJson(DESKTOP_PROGRESS).progress
+    const grammar = progressFromJson(DESKTOP_GRAMMAR).progress
+    const file = buildBackup(words, new Map(), DEFAULT_SETTINGS, new Date('2026-03-16T10:00:00Z'), grammar)
+    expect(file.grammar_progress).toEqual(DESKTOP_GRAMMAR)
+    const back = parseImportFile(JSON.stringify(file))
+    expect(plain(back.grammar ?? prog())).toEqual(DESKTOP_GRAMMAR)
+    expect(plain(back.progress ?? prog())).toEqual(DESKTOP_PROGRESS)
+  })
+
+  it('kopia sprzed dodania gramatyki: import nie rusza postępu gramatyki', () => {
+    const old = buildBackup(progressFromJson(DESKTOP_PROGRESS).progress, new Map(), DEFAULT_SETTINGS, new Date(0))
+    const { grammar_progress: _dropped, ...withoutGrammar } = old
+    const payload = parseImportFile(JSON.stringify(withoutGrammar))
+    expect(payload.kind).toBe('backup')
+    expect(payload.grammar).toBeNull() // null = „plik tego nie zawiera”, a nie „wyzeruj”
+    expect(payload.progress?.size).toBe(3)
   })
 })

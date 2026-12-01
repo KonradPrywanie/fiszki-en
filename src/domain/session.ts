@@ -11,6 +11,7 @@
  *    z wynikiem pokazuje jeszcze stare zadanie, a `currentItem` wskazuje już
  *    następne.
  */
+import { grammarSession, type Exercise, type Topic } from './grammar'
 import { markKnown, nextNewWords } from './plan'
 import { choice, shuffle } from './rng'
 import { GRADE_AGAIN, asGrade, isDue, recordAnswer, restoreState, seen, snapshotState } from './sm2'
@@ -21,7 +22,14 @@ export const INTRO_GAP = 3
 
 export type SessionKind = 'plan' | 'free'
 
-export type SessionItem<W> = { kind: 'word'; word: W } | { kind: 'intro'; word: W }
+/** Zadanie gramatyczne wplecione w sesję słówek (tryb „Wszystko + gramatyka”). */
+export interface GrammarItem {
+  kind: 'grammar'
+  ex: Exercise
+  topic: Topic
+}
+
+export type SessionItem<W> = { kind: 'word'; word: W } | { kind: 'intro'; word: W } | GrammarItem
 
 export interface LastKnown<W> {
   word: W
@@ -104,7 +112,8 @@ export function introKnown<W extends HasId & { level?: string }>(
   options: { today: string; rng: Rng },
 ): void {
   const prev = markKnown(progress, word.id, options)
-  const inSession = new Set(session.items.map((item) => item.word.id))
+  const inSession = new Set<string>()
+  for (const item of session.items) if (item.kind !== 'grammar') inSession.add(item.word.id)
   const added: SessionItem<W>[] = nextNewWords(pool, progress, {
     count: 1,
     exclude: inSession,
@@ -182,12 +191,77 @@ export function sessionAccuracy<W>(session: Session<W>): number {
     : 0
 }
 
-export type TaskMode = 'flashcards' | 'gap' | 'typing'
-export type SessionMode = TaskMode | 'mixed'
+/**
+ * Zapisuje w sesji wynik zadania gramatycznego (odpowiednik `App._advance_mixed`).
+ *
+ * Inaczej niż słowo, błędne zadanie gramatyczne NIE wraca na koniec kolejki
+ * i nie trafia do „Przećwicz błędy” — ma własny harmonogram powtórek
+ * (postęp gramatyki zapisuje wywołujący).
+ */
+export function answerGrammarItem<W>(session: Session<W>, correct: boolean): void {
+  session.answeredCount += 1
+  if (correct) session.correctCount += 1
+  session.pos += 1
+}
 
-/** Rodzaj zadania dla kolejnego słowa: w trybie mieszanym losowy. */
+/**
+ * Zadania gramatyczne do wplecenia w sesję o `itemCount` pozycjach: jedno na
+ * każde trzy pozycje (co najmniej jedno), z tematów w losowej kolejności, po
+ * najwyżej dwa z tematu — te, które mają coś nowego albo do powtórki, tak jak
+ * w samym module gramatyki. Odpowiednik pierwszej połowy `App._interleave_grammar`.
+ */
+export function pickGrammar(
+  topics: readonly Topic[],
+  grammarProgress: Progress,
+  itemCount: number,
+  options: { today: string; rng: Rng },
+): GrammarItem[] {
+  const want = Math.max(1, Math.floor(itemCount / 3))
+  const picks: GrammarItem[] = []
+  for (const topic of shuffle(options.rng, [...topics])) {
+    for (const ex of grammarSession(topic, grammarProgress, { ...options, limit: 2 })) {
+      picks.push({ kind: 'grammar', ex, topic })
+      if (picks.length >= want) return picks
+    }
+  }
+  return picks
+}
+
+/** Wplata zadania gramatyczne między słówka: co trzecia pozycja to gramatyka. */
+export function interleaveGrammar<W>(
+  items: readonly SessionItem<W>[],
+  picks: readonly GrammarItem[],
+): SessionItem<W>[] {
+  const out: SessionItem<W>[] = []
+  let next = 0
+  items.forEach((item, index) => {
+    out.push(item)
+    const pick = picks[next]
+    if ((index + 1) % 3 === 0 && pick) {
+      out.push(pick)
+      next++
+    }
+  })
+  return out
+}
+
+/** Rodzaj zadania ze słowem. */
+export type TaskMode = 'flashcards' | 'gap' | 'typing' | 'listening'
+/** Ustawienie „Tryb zadań”. */
+export type SessionMode = TaskMode | 'mixed' | 'everything'
+
+/**
+ * Rodzaj zadania dla kolejnego słowa.
+ *
+ * „Mieszane” losuje fiszkę, lukę albo wpisywanie (odsłuchu w tej puli nie ma —
+ * jak w wersji okienkowej). W trybie „Wszystko + gramatyka” słowa idą jako
+ * fiszki, a różnorodność dają wplecione zadania gramatyczne: tak zachowuje się
+ * wersja okienkowa (`_mode_for` zwraca „everything”, co `next_item` traktuje
+ * jak fiszkę).
+ */
 export function pickMode(mode: SessionMode, rng: Rng): TaskMode {
   if (mode === 'mixed') return choice(rng, ['flashcards', 'gap', 'typing'] as const)
+  if (mode === 'everything') return 'flashcards'
   return mode
 }
 

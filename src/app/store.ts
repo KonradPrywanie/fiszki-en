@@ -11,19 +11,37 @@
  * odświeżenie strony w środku sesji nie gubi żadnej odpowiedzi.
  */
 import type { FiszkiDb } from '@/db/db'
-import { loadAll, replaceAll, saveActivityDay, saveSettings, saveWordState } from '@/db/repo'
+import {
+  loadAll,
+  replaceAll,
+  saveActivityDay,
+  saveGrammarState,
+  saveSettings,
+  saveWordState,
+} from '@/db/repo'
 import { markActivity } from '@/domain/activity'
 import { buildLexicon, buildPlIndex, type PlIndex } from '@/domain/answers'
 import { buildGap, type GapItem } from '@/domain/gap'
+import {
+  checkExercise,
+  prepGrammar,
+  shuffledOptions,
+  type Exercise,
+  type RawTopic,
+  type Topic,
+} from '@/domain/grammar'
 import { dailyPlan, type DailyPlan } from '@/domain/plan'
 import {
+  answerGrammarItem,
   answerItem,
   beginSession,
   canUndoKnown,
   currentItem,
   freeSessionWords,
+  interleaveGrammar,
   introKnown,
   introNext,
+  pickGrammar,
   pickMode,
   planItems,
   reviewWords,
@@ -34,7 +52,7 @@ import {
   type SessionKind,
 } from '@/domain/session'
 import { DEFAULT_SETTINGS, clampSettings, type Direction, type Settings } from '@/domain/settings'
-import { nextIntervals, regrade } from '@/domain/sm2'
+import { nextIntervals, recordAnswer, regrade } from '@/domain/sm2'
 import { hardWords } from '@/domain/stats'
 import {
   buildBackup,
@@ -62,6 +80,8 @@ export interface StoreDeps {
   /** Dzisiejszy dzień użytkownika, `RRRR-MM-DD`. */
   today: () => string
   fetchJson: (url: string) => Promise<unknown>
+  /** Czy przeglądarka potrafi czytać na głos (tryb „Odsłuch i wpisz”). */
+  canSpeak: () => boolean
 }
 
 interface ViewBase {
@@ -80,7 +100,10 @@ export type View =
   | (ViewBase & { type: 'intro'; word: Word })
   | (ViewBase & { type: 'flashcard'; word: Word; direction: Direction })
   | (ViewBase & { type: 'gap'; word: Word; item: GapItem<Word> })
-  | (ViewBase & { type: 'typing'; word: Word; direction: Direction })
+  /** Wpisywanie; `listening` — słowo jest czytane na głos zamiast pokazane. */
+  | (ViewBase & { type: 'typing'; word: Word; direction: Direction; listening: boolean })
+  /** Zadanie gramatyczne; `options` — opcje „wybierz formę” już przetasowane. */
+  | (ViewBase & { type: 'grammar'; ex: Exercise; topic: Topic; options: string[] })
   | (ViewBase & { type: 'summary' })
 
 export type ImportStrategy = 'merge' | 'replace'
@@ -91,7 +114,12 @@ export interface ImportSummary {
   added: number
   updated: number
   kept: number
+  /** Ile ćwiczeń gramatycznych ma postęp po imporcie. */
+  grammar: number
 }
+
+/** Stan pobierania ćwiczeń gramatycznych (są pobierane dopiero na żądanie). */
+export type GrammarStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 const NO_STORAGE =
   'Ta przeglądarka nie pozwala zapisywać danych (np. tryb prywatny). Możesz się uczyć, ' +
@@ -109,8 +137,14 @@ export class AppStore {
   words: Word[] = []
   categories: string[] = []
   progress: Progress = new Map()
+  /** Postęp ćwiczeń gramatycznych — osobny harmonogram powtórek. */
+  grammarProgress: Progress = new Map()
   activity: Activity = new Map()
   settings: Settings = { ...DEFAULT_SETTINGS }
+
+  /** Tematy gramatyczne; `null`, dopóki nie zostały pobrane. */
+  grammar: Topic[] | null = null
+  grammarStatus: GrammarStatus = 'idle'
 
   session: Session<Word> | null = null
   view: View | null = null
@@ -118,9 +152,12 @@ export class AppStore {
   private version = 0
   private readonly listeners = new Set<() => void>()
   private seq = 0
+  /** Numer ekranu, na którym padła już odpowiedź (patrz `markAnswered`). */
+  private answeredSeq = 0
   /** Ostatnią (poprawną) odpowiedź można jeszcze ocenić jako „trudne” albo „łatwe”. */
   private regradeCtx: { wid: string; prev: WordState | null } | null = null
   private grammarHeads: string[] = []
+  private grammarLoad: Promise<boolean> | null = null
   private lexiconCache: Set<string> | null = null
   private plIndexCache: PlIndex | null = null
   private poolCache: { key: string; pool: Word[] } | null = null
@@ -173,6 +210,7 @@ export class AppStore {
     try {
       const stored = await loadAll(this.deps.db)
       this.progress = stored.progress
+      this.grammarProgress = stored.grammar
       this.activity = stored.activity
       savedSettings = stored.settings
     } catch {
@@ -180,9 +218,48 @@ export class AppStore {
       this.dbOk = false
       this.storageWarning = NO_STORAGE
     }
-    this.settings = clampSettings(savedSettings, this.categories)
+    this.settings = this.clamp(savedSettings)
     this.phase = 'ready'
     this.notify()
+    // Tryb z gramatyką był wybrany wcześniej: ćwiczenia dociągamy w tle,
+    // żeby „Ucz się” nie musiało na nie czekać.
+    if (this.settings.mode === 'everything') void this.ensureGrammar()
+  }
+
+  private clamp(raw: unknown): Settings {
+    return clampSettings(raw, this.categories, { canListen: this.deps.canSpeak() })
+  }
+
+  /**
+   * Pobiera ćwiczenia gramatyczne, jeśli jeszcze ich nie ma. Zwraca `true`,
+   * gdy są gotowe.
+   *
+   * Gramatyka (ok. 75 kB po kompresji) nie jest pobierana przy pierwszym
+   * wejściu — potrzebuje jej tylko tryb „Wszystko + gramatyka”. Po pierwszym
+   * pobraniu service worker trzyma ją w cache, więc działa też offline.
+   */
+  ensureGrammar(): Promise<boolean> {
+    if (this.grammar) return Promise.resolve(true)
+    if (this.grammarLoad) return this.grammarLoad
+    this.grammarStatus = 'loading'
+    this.notify()
+    this.grammarLoad = this.deps
+      .fetchJson('/data/grammar.json')
+      .then((raw) => {
+        if (!Array.isArray(raw) || raw.length === 0) throw new Error('Pusta baza gramatyki.')
+        this.grammar = prepGrammar(raw as RawTopic[])
+        this.grammarStatus = 'ready'
+        return true
+      })
+      .catch(() => {
+        this.grammarStatus = 'error'
+        return false
+      })
+      .finally(() => {
+        this.grammarLoad = null
+        this.notify()
+      })
+    return this.grammarLoad
   }
 
   // ---- zapis ----------------------------------------------------------------
@@ -207,6 +284,13 @@ export class AppStore {
     const state = this.progress.get(wid)
     const copy = state ? { ...state } : undefined
     this.write(() => saveWordState(this.deps.db, wid, copy))
+  }
+
+  private saveGrammar(exerciseId: string): void {
+    const state = this.grammarProgress.get(exerciseId)
+    if (!state) return
+    const copy = { ...state }
+    this.write(() => saveGrammarState(this.deps.db, exerciseId, copy))
   }
 
   private countAnswer(): void {
@@ -250,10 +334,11 @@ export class AppStore {
   }
 
   setSettings(patch: Partial<Settings>): void {
-    this.settings = clampSettings({ ...this.settings, ...patch }, this.categories)
+    this.settings = this.clamp({ ...this.settings, ...patch })
     const copy = { ...this.settings }
     this.write(() => saveSettings(this.deps.db, copy))
     this.notify()
+    if (this.settings.mode === 'everything') void this.ensureGrammar()
   }
 
   // ---- start sesji ----------------------------------------------------------
@@ -264,7 +349,7 @@ export class AppStore {
   startPlan(extraNew = 0): boolean {
     const plan = this.plan(extraNew)
     if (plan.session.length === 0) return false
-    this.begin(planItems(plan.session, this.progress), 'plan')
+    this.begin(this.withGrammar(planItems(plan.session, this.progress)), 'plan')
     return true
   }
 
@@ -272,7 +357,7 @@ export class AppStore {
   startFree(): boolean {
     const words = freeSessionWords(this.pool, this.progress, this.sessionOptions())
     if (words.length === 0) return false
-    this.begin(wordItems(words))
+    this.begin(this.withGrammar(wordItems(words)))
     return true
   }
 
@@ -308,6 +393,20 @@ export class AppStore {
     }
   }
 
+  /**
+   * Tryb „Wszystko + gramatyka”: co trzecia pozycja sesji to zadanie
+   * gramatyczne. Gdy ćwiczeń nie udało się pobrać, sesja idzie bez nich —
+   * tak jak wersja okienkowa bez pliku gramatyki.
+   */
+  private withGrammar(items: SessionItem<Word>[]): SessionItem<Word>[] {
+    if (this.settings.mode !== 'everything' || !this.grammar) return items
+    const picks = pickGrammar(this.grammar, this.grammarProgress, items.length, {
+      today: this.deps.today(),
+      rng: this.deps.rng,
+    })
+    return interleaveGrammar(items, picks)
+  }
+
   private begin(items: SessionItem<Word>[], kind: SessionKind = 'free'): void {
     this.session = beginSession(items, kind)
     this.advance()
@@ -337,22 +436,48 @@ export class AppStore {
     const item = currentItem(session)
     if (!item) {
       this.view = { ...base, type: 'summary' }
+    } else if (item.kind === 'grammar') {
+      this.view = {
+        ...base,
+        type: 'grammar',
+        ex: item.ex,
+        topic: item.topic,
+        options: shuffledOptions(item.ex, this.deps.rng),
+      }
     } else if (item.kind === 'intro') {
       this.view = { ...base, type: 'intro', word: item.word }
     } else {
       const { direction } = this.settings
+      const word = item.word
       const mode = pickMode(this.settings.mode, this.deps.rng)
       // Dystraktory luki losujemy z CAŁEJ bazy, nie z bieżącego wyboru.
       const gap =
-        mode === 'gap'
-          ? buildGap(item.word, this.words, this.settings.num_options, this.deps.rng)
-          : null
-      if (gap) this.view = { ...base, type: 'gap', word: item.word, item: gap }
-      else if (mode === 'typing') this.view = { ...base, type: 'typing', word: item.word, direction }
-      // Luka bez całego słowa w przykładzie zamienia się w fiszkę.
-      else this.view = { ...base, type: 'flashcard', word: item.word, direction }
+        mode === 'gap' ? buildGap(word, this.words, this.settings.num_options, this.deps.rng) : null
+      if (gap) {
+        this.view = { ...base, type: 'gap', word, item: gap }
+      } else if (mode === 'typing') {
+        this.view = { ...base, type: 'typing', word, direction, listening: false }
+      } else if (mode === 'listening' && this.deps.canSpeak()) {
+        this.view = { ...base, type: 'typing', word, direction, listening: true }
+      } else {
+        // Fiszka — także wtedy, gdy luki nie da się zbudować (w przykładzie nie
+        // ma całego słowa) albo przeglądarka nie potrafi czytać na głos.
+        this.view = { ...base, type: 'flashcard', word, direction }
+      }
     }
     this.notify()
+  }
+
+  /**
+   * Na jeden ekran przypada jedna odpowiedź. Po odpowiedzi ekran zostaje
+   * (wynik, wyjaśnienie), ale sesja wskazuje już następne zadanie — druga
+   * odpowiedź z tego samego ekranu zapisałaby się podwójnie i przeskoczyła
+   * zadanie. Zwraca `false`, gdy ten ekran ma już odpowiedź.
+   */
+  private markAnswered(view: View): boolean {
+    if (this.answeredSeq === view.seq) return false
+    this.answeredSeq = view.seq
+    return true
   }
 
   /** „Uczę się”: karta nowego słowa → słowo wróci do sprawdzenia za chwilę. */
@@ -394,7 +519,7 @@ export class AppStore {
   }
 
   /**
-   * Odpowiedź w trybie sprawdzanym automatycznie (luka, wpisywanie).
+   * Odpowiedź w trybie sprawdzanym automatycznie (luka, wpisywanie, odsłuch).
    *
    * Poprawna jest od razu zapisana jako „dobrze”; zwracane interwały służą do
    * podpisów przycisków „Trudne” / „Łatwe”, którymi można jeszcze zmienić
@@ -403,6 +528,7 @@ export class AppStore {
   answerAuto(correct: boolean): Record<Grade, number> | null {
     const view = this.view
     if (!this.session || !view || (view.type !== 'gap' && view.type !== 'typing')) return null
+    if (!this.markAnswered(view)) return null
     const wid = view.word.id
     const { prev } = answerItem(this.session, view.word, this.progress, correct, this.deps.today())
     this.saveWord(wid)
@@ -426,24 +552,51 @@ export class AppStore {
     this.advance()
   }
 
+  /**
+   * Odpowiedź na zadanie gramatyczne (odpowiednik `App._exercise_answer`
+   * i `_advance_mixed`). Zapisuje się w postępie gramatyki — oceny dobrze / źle,
+   * bez „trudne” i „łatwe”. Ekran zostaje: po odpowiedzi najważniejsze jest
+   * pełne zdanie z wyjaśnieniem; dalej idzie się przez `advance`.
+   */
+  answerGrammar(given: string): boolean | null {
+    const view = this.view
+    if (!this.session || view?.type !== 'grammar') return null
+    if (!this.markAnswered(view)) return null
+    const correct = checkExercise(view.ex, given, this.lexicon)
+    recordAnswer(this.grammarProgress, view.ex.id, correct, this.deps.today())
+    this.saveGrammar(view.ex.id)
+    this.countAnswer()
+    answerGrammarItem(this.session, correct)
+    this.notify()
+    return correct
+  }
+
   // ---- kopia i import -------------------------------------------------------
   exportBackup(): BackupFile {
-    return buildBackup(this.progress, this.activity, this.settings, new Date())
+    return buildBackup(
+      this.progress,
+      this.activity,
+      this.settings,
+      new Date(),
+      this.grammarProgress,
+    )
   }
 
   /**
    * Wczytuje dane z pliku.
    *
-   *   merge   — scalenie: dla każdego słowa wygrywa nowszy stan (bezpieczne,
-   *             można powtarzać),
-   *   replace — zastąpienie tego, co plik zawiera (kopia: postęp, aktywność
-   *             i ustawienia; `progress.json`: sam postęp).
+   *   merge   — scalenie: dla każdego słowa i ćwiczenia wygrywa nowszy stan
+   *             (bezpieczne, można powtarzać),
+   *   replace — zastąpienie tego, co plik zawiera (kopia: postęp słówek
+   *             i gramatyki, aktywność i ustawienia; `progress.json`: sam
+   *             postęp słówek).
    *
    * Zapis jest jedną transakcją; dopiero gdy się powiedzie, podmieniamy dane
    * w pamięci. Trwająca sesja jest kończona — jej kolejka dotyczyła starego stanu.
    */
   async applyImport(payload: ImportPayload, strategy: ImportStrategy): Promise<ImportSummary> {
     let progress = this.progress
+    let grammar = this.grammarProgress
     let activity = this.activity
     let settings: Settings | undefined
     let added = 0
@@ -459,6 +612,12 @@ export class AppStore {
         ;({ progress, added, updated, kept } = merged)
       }
     }
+    if (payload.grammar) {
+      grammar =
+        strategy === 'replace'
+          ? new Map(payload.grammar)
+          : mergeProgress(this.grammarProgress, payload.grammar).progress
+    }
     if (payload.activity) {
       activity =
         strategy === 'replace'
@@ -466,21 +625,23 @@ export class AppStore {
           : mergeActivity(this.activity, payload.activity)
     }
     if (payload.settings && strategy === 'replace') {
-      settings = clampSettings(payload.settings, this.categories)
+      settings = this.clamp(payload.settings)
     }
     // Sam postęp bez dziennika (plik z wersji okienkowej): odtwarzamy dziennik
     // z dat ostatnich odpowiedzi, tak jak robi to wersja okienkowa.
     if (activity.size === 0 && progress.size > 0) activity = seedActivityFromProgress(progress)
 
     await this.flush()
-    if (this.dbOk) await replaceAll(this.deps.db, { progress, activity, settings })
+    if (this.dbOk) await replaceAll(this.deps.db, { progress, grammar, activity, settings })
     this.progress = progress
+    this.grammarProgress = grammar
     this.activity = activity
     if (settings) this.settings = settings
     this.session = null
     this.view = null
     this.regradeCtx = null
     this.notify()
-    return { words: progress.size, added, updated, kept }
+    if (this.settings.mode === 'everything') void this.ensureGrammar()
+    return { words: progress.size, added, updated, kept, grammar: grammar.size }
   }
 }

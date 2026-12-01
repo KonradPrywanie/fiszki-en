@@ -32,6 +32,7 @@ export function HomeScreen() {
   const store = useStore()
   const navigate = useNavigate()
   const [notice, setNotice] = useState<string | null>(null)
+  const [loadingGrammar, setLoadingGrammar] = useState(false)
   const version = store.getVersion()
   const today = todayIso()
 
@@ -64,13 +65,28 @@ export function HomeScreen() {
     if (started) navigate('/sesja')
     else setNotice(emptyMessage)
   }
+  // Tryb „Wszystko + gramatyka”: ćwiczenia gramatyczne są pobierane dopiero
+  // na żądanie, więc przed pierwszą sesją trzeba na nie chwilę poczekać.
+  // Gdy pobranie się nie uda, sesja rusza bez gramatyki (i mówi o tym
+  // komunikat na tym ekranie) — brak sieci nie może blokować nauki słówek.
+  const start = async (run: () => boolean, emptyMessage: string) => {
+    if (settings.mode === 'everything' && !store.grammar) {
+      setLoadingGrammar(true)
+      await store.ensureGrammar()
+      setLoadingGrammar(false)
+    }
+    go(run(), emptyMessage)
+  }
   const startPlan = (extraNew = 0) =>
-    go(
-      store.startPlan(extraNew),
+    void start(
+      () => store.startPlan(extraNew),
       'W tym wyborze (etap / kategoria / poziom) nie ma dziś nic do zrobienia.',
     )
   const startFree = () =>
-    go(store.startFree(), `Ten wybór (etap / kategoria / poziom) jest pusty.\n${EMPTY_POOL_HINT}`)
+    void start(
+      () => store.startFree(),
+      `Ten wybór (etap / kategoria / poziom) jest pusty.\n${EMPTY_POOL_HINT}`,
+    )
   const startReview = () =>
     go(
       store.startReview(),
@@ -114,8 +130,10 @@ export function HomeScreen() {
               <div className="text-sm text-faint">{EMPTY_POOL_HINT}</div>
             </div>
           ) : canLearn ? (
-            <Button className="w-full" onClick={() => startPlan()}>
-              Ucz się: {planParts(data.reviews, data.fresh)}
+            <Button className="w-full" onClick={() => startPlan()} disabled={loadingGrammar}>
+              {loadingGrammar
+                ? 'Pobieram ćwiczenia gramatyczne…'
+                : `Ucz się: ${planParts(data.reviews, data.fresh)}`}
             </Button>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
@@ -147,6 +165,19 @@ export function HomeScreen() {
         {store.storageWarning ? <Notice tone="warn">{store.storageWarning}</Notice> : null}
         {notice ? (
           <Notice onClose={() => setNotice(null)}>{notice}</Notice>
+        ) : null}
+        {settings.mode === 'everything' && store.grammarStatus === 'error' ? (
+          <Notice tone="warn">
+            Nie udało się pobrać ćwiczeń gramatycznych (brak połączenia?). Do tego czasu sesje
+            w trybie „Wszystko + gramatyka” idą bez gramatyki.
+            <button
+              type="button"
+              onClick={() => void store.ensureGrammar()}
+              className="mt-2 block min-h-10 rounded-full border border-line bg-surface px-4 text-sm font-semibold text-brand-700"
+            >
+              Spróbuj ponownie
+            </button>
+          </Notice>
         ) : null}
 
         <div className="grid grid-cols-3 gap-2">
