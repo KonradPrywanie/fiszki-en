@@ -8,6 +8,7 @@ import { AppStore } from './app/store'
 import { db } from './db/db'
 import { requestPersistentStorage } from './db/persist'
 import { todayIso } from './lib/clock'
+import { installSpeechUnlock } from './lib/speech'
 import './styles.css'
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -31,6 +32,10 @@ void store.init()
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') store.refresh()
 })
+
+// iPhone pozwala czytać na głos dopiero po dotknięciu ekranu — pierwsze
+// dotknięcie odblokowuje wymowę na resztę wizyty (patrz `lib/speech.ts`).
+installSpeechUnlock()
 
 // Prosimy o trwały magazyn od razu — im wcześniej, tym większa szansa,
 // że przeglądarka zgodzi się bez pytania użytkownika.

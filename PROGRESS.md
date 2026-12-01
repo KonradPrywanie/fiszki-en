@@ -36,7 +36,7 @@ blueprint na Renderze i instalacja na telefonie.
 | Wymowa | `speechSynthesis`, wybór angielskiego głosu, tempo, „wolniej”, automatyczne czytanie do wyłączenia; bez głosu aplikacja działa i chowa przyciski |
 | PWA | manifest, ikony (z ikony wersji okienkowej), service worker z trybem offline, `render.yaml`, `DEPLOY.md` |
 
-### Testy — `npm test` (206 testów, ok. 5 s)
+### Testy — `npm test` (226 testów, ok. 5 s)
 
 - **121 testów przeniesionych z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
   (`describe('TestSM2')` → `it('test_progresja_interwalow')`): TestNormalizacja (4),
@@ -52,7 +52,8 @@ blueprint na Renderze i instalacja na telefonie.
   zdanie z luką dla każdego hasła, 726 operacji „trzech tygodni nauki” ze stanem
   porównanym co do pola, plan dnia, statystyki, kalendarz aktywności.
 - **Własne**: silnik sesji (18), import/kopia/ustawienia (20), magazyn stanu
-  z IndexedDB — w tym odświeżenie strony w środku sesji (10).
+  z IndexedDB — w tym odświeżenie strony w środku sesji (10), wymowa na atrapie
+  syntezatora, która zachowuje się jak iPhone (20).
 
 **Nieprzeniesione** (dotyczą kolejnych etapów albo plików na dysku): TestCzytanie,
 TestCwiczenieOdwrotne, TestBazaTekstow, TestCzytanieCzescMowy,
@@ -91,6 +92,29 @@ wymowa na telefonie (w przeglądarce wbudowanej są tylko polskie głosy, więc 
 dało się jej odsłuchać; Edge zgłasza kilkadziesiąt angielskich), przycisk
 „Udostępnij kopię…” (Web Share), faktyczny zapis pobieranego pliku kopii,
 build na Renderze.
+
+### Zgłoszenie po wdrożeniu: na iPhonie cisza po naciśnięciu „Wymowa” (2026-12-01)
+
+**Stan: poprawka w kodzie, na iPhonie jeszcze NIEPOTWIERDZONA** — nie ma jak
+uruchomić WebKita z iOS na tym komputerze.
+
+- **Objaw:** przyciski są, po naciśnięciu nic nie słychać. W Chrome i Edge na
+  komputerze ta sama wersja czytała poprawnie (sprawdzone zdarzeniami `start`/`end`).
+- **Przyczyna (wniosek z zachowania WebKita, nie pomiar na urządzeniu):** aplikacja
+  przed każdym odczytem wołała `cancel()` i od razu `speak()`. Na iOS anulowanie
+  dociera do systemu z opóźnieniem i kasuje także odczyt zlecony zaraz po nim.
+- **Poprawka (`src/lib/speech.ts`):** bez `cancel()`, gdy nic nie mówi; przy
+  przerwaniu — `cancel()`, czekanie na ciszę, dopiero potem `speak()`. Do tego
+  odblokowanie mowy przy pierwszym dotknięciu (iOS odrzuca odczyt wołany z kodu,
+  np. automatyczne czytanie nowej karty) i tryb „Automatycznie” bez wskazywania
+  głosu — sam język `en-US`, głos wybiera system (lista głosów Apple zaczyna się
+  od głosów-zabawek: „Albert”, „Bad News”…).
+- **Diagnostyka dla użytkownika:** *Ustawienia → Wymowa → 🔊 Posłuchaj* pokazuje
+  teraz, co przeglądarka zrobiła z prośbą: „czyta próbkę”, „odczytała”, kod błędu
+  albo „nie zaczęła czytać”. Jeśli pokaże „odczytała”, a nic nie słychać — to
+  głośność albo przełącznik wyciszenia iPhone'a, nie aplikacja.
+- **Jeśli po wdrożeniu poprawki nadal jest cisza:** poprosić o treść tej linijki
+  z iPhone'a — od niej zależy dalszy kierunek.
 
 ## Świadome różnice wobec wersji okienkowej
 

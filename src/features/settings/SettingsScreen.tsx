@@ -3,7 +3,7 @@
  * i ekran Statystyk („Ustawienia aplikacji”); na telefonie jeden ekran.
  * Każda zmiana zapisuje się od razu.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useStore } from '@/app/StoreContext'
 import { Button, Card, ChipGroup, Screen, TopBar } from '@/components/ui'
@@ -19,7 +19,14 @@ import {
 import { seen } from '@/domain/sm2'
 import { LEVELS, catLabel, groupedCategories } from '@/domain/words'
 import { duration, plural } from '@/lib/format'
-import { listVoices, onVoicesChanged, speak, speechAvailable, type VoiceOption } from '@/lib/speech'
+import {
+  listVoices,
+  onVoicesChanged,
+  speak,
+  speechAvailable,
+  type SpeechPrefs,
+  type VoiceOption,
+} from '@/lib/speech'
 import { DataCard } from './DataCard'
 
 const STAGE_CHOICES: ReadonlyArray<readonly [StageChoice, string]> = [
@@ -37,6 +44,51 @@ const LEVEL_CHOICES: ReadonlyArray<readonly [string, string]> = [
 ]
 const numbers = (values: readonly number[]) => values.map((v) => [v, String(v)] as const)
 
+const SAMPLE = 'This is how the voice sounds.'
+
+/**
+ * Odsłuch próbki z informacją zwrotną: co przeglądarka zrobiła z prośbą
+ * o odczyt. Dźwięku nie da się sprawdzić z kodu, ale zdarzenia tak — a to
+ * wystarcza, żeby odróżnić „przeglądarka nie czyta” od „czyta, tylko nie
+ * słychać” (głośność, przełącznik wyciszenia w iPhonie).
+ */
+function useVoiceSample(): [status: string | null, play: (prefs: SpeechPrefs) => void] {
+  const [status, setStatus] = useState<string | null>(null)
+  const attempt = useRef(0)
+  const play = (prefs: SpeechPrefs) => {
+    const id = ++attempt.current
+    const set = (text: string) => {
+      if (attempt.current === id) setStatus(text)
+    }
+    const utterance = speak(SAMPLE, prefs)
+    if (!utterance) {
+      set('Przeglądarka nie przyjęła prośby o odczyt.')
+      return
+    }
+    let started = false
+    set('Wysłano do przeglądarki…')
+    utterance.addEventListener('start', () => {
+      started = true
+      set('Przeglądarka czyta próbkę…')
+    })
+    utterance.addEventListener('end', () =>
+      set(
+        'Przeglądarka odczytała próbkę. Jeśli nic nie było słychać, sprawdź głośność — ' +
+          'a w iPhonie także przełącznik wyciszenia z boku telefonu.',
+      ),
+    )
+    utterance.addEventListener('error', (event) => {
+      // „interrupted” / „canceled” to nasze własne przerwanie poprzedniej próbki.
+      if (event.error === 'interrupted' || event.error === 'canceled') return
+      set(`Przeglądarka zgłosiła błąd wymowy: ${event.error}.`)
+    })
+    window.setTimeout(() => {
+      if (!started) set('Przeglądarka nie zaczęła czytać (brak reakcji po 4 s).')
+    }, 4000)
+  }
+  return [status, play]
+}
+
 function useVoices(): VoiceOption[] {
   const [voices, setVoices] = useState<VoiceOption[]>(() => listVoices())
   useEffect(() => {
@@ -52,6 +104,7 @@ export function SettingsScreen() {
   const { settings } = store
   const version = store.getVersion()
   const voices = useVoices()
+  const [sampleStatus, playSample] = useVoiceSample()
   const set = store.setSettings.bind(store)
 
   const { total, unseen } = useMemo(() => {
@@ -168,11 +221,11 @@ export function SettingsScreen() {
                     value={voices.some((v) => v.id === settings.tts_voice) ? settings.tts_voice : ''}
                     onChange={(e) => {
                       set({ tts_voice: e.target.value })
-                      speak('This is how the voice sounds.', { ...settings, tts_voice: e.target.value })
+                      playSample({ ...settings, tts_voice: e.target.value })
                     }}
                     className="min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-ink"
                   >
-                    <option value="">Automatycznie (pierwszy angielski)</option>
+                    <option value="">Automatycznie (angielski głos systemu)</option>
                     {voices.map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.label}
@@ -182,11 +235,16 @@ export function SettingsScreen() {
                   <Button
                     kind="ghost"
                     className="shrink-0 px-4!"
-                    onClick={() => speak('This is how the voice sounds.', settings)}
+                    onClick={() => playSample(settings)}
                   >
                     🔊 Posłuchaj
                   </Button>
                 </div>
+                {sampleStatus ? (
+                  <p role="status" className="mt-2 text-sm text-dim">
+                    {sampleStatus}
+                  </p>
+                ) : null}
                 {voices.length === 0 ? (
                   <p className="mt-2 text-sm text-dim">
                     Ta przeglądarka nie zgłosiła żadnego angielskiego głosu. Wymowa może nie działać

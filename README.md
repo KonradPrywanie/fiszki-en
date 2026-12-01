@@ -14,7 +14,7 @@ głównego i używać bez sieci.
 ```bash
 npm install
 npm run dev        # serwer deweloperski
-npm test           # 206 testów, w tym porównanie z core.py wersji okienkowej
+npm test           # 226 testów, w tym porównanie z core.py wersji okienkowej
 npm run build      # build produkcyjny do dist/
 npm run preview    # podgląd builda (z service workerem) na http://localhost:4173
 ```
