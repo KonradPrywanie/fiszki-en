@@ -18,9 +18,14 @@ ekranie głównym.
 | Sekrety w repozytorium | ✅ brak — aplikacja nie ma kluczy API |
 | Tożsamość Gita | ✅ ustawiona **lokalnie w repo** (nie globalnie) |
 | Repozytorium Gita | ✅ gałąź `main`, pierwszy commit lokalny |
-| Zdalne `origin` | ✅ `https://github.com/KonradPrywanie/fiszki-en.git` — samo repozytorium trzeba jeszcze założyć (krok 1) |
-| Wypchnięte na GitHub | ❌ jeszcze nie — decyzja z 2026-12-01: repozytorium **publiczne** |
-| Serwis na Renderze | ❌ nie założony |
+| Zdalne `origin` | ✅ `https://github.com/KonradPrywanie/fiszki-en.git` (publiczne) |
+| Wypchnięte na GitHub | ✅ 2026-12-01 — `main` istnieje w zdalnym repozytorium |
+| Poświadczenia do pusha | ✅ zapamiętane — `git push` nie pytał o logowanie |
+| Serwis na Renderze | ❌ **nie założony** — patrz krok 2 |
+
+**Kolejne wersje publikuje się jednym poleceniem** — patrz „Aktualizacje" niżej.
+Krok 1 jest już zrobiony i zostaje jako instrukcja na wypadek odtwarzania wdrożenia
+od zera; do zrobienia zostały kroki 2 i 3.
 
 ---
 
@@ -69,8 +74,12 @@ Render nie ma dostępu do folderu wersji okienkowej, więc musi dostać gotowe p
 
 ## Krok 1 — wypchnij na GitHub
 
+*Zrobione 2026-12-01.*
+
 Załóż na koncie `KonradPrywanie` repozytorium **`fiszki-en`** — **publiczne** i
 **puste**: bez README, bez .gitignore i bez licencji, inaczej push się odbije.
+Algorytm skrótów zostaw na **SHA-1** — lokalne repozytorium jest w SHA-1, a tego
+ustawienia nie da się zmienić po utworzeniu.
 Zdalne `origin` jest już ustawione, więc potem wystarczy:
 
 ```bash
