@@ -7,9 +7,9 @@ tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 **Ostatnia aktualizacja: 2026-12-01 — aplikacja jest wdrożona na Renderze
 i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
 (publiczne, gałąź `main`). Wdrożone: etap 1, poprawka wymowy pod iPhone'a
-(potwierdzona przez Konrada) oraz tryby zadań „Odsłuch i wpisz” i „Wszystko +
-gramatyka” (wypchnięte 2026-12-01; na iPhonie jeszcze niesprawdzone).
-Gotowe lokalnie, czeka na push: moduł „Gramatyka”.
+(potwierdzona przez Konrada), tryby zadań „Odsłuch i wpisz” i „Wszystko +
+gramatyka” oraz moduł „Gramatyka” (wypchnięte 2026-12-01; te trzy na iPhonie
+jeszcze niesprawdzone).
 
 ## Zasady projektu
 
@@ -205,8 +205,8 @@ przeniesionymi z `test_core.py`, potem ekran.
 1. ~~Wdrożenie~~ — zrobione 2026-12-01 (GitHub, Render, iPhone).
 2. ~~Tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”~~ — zrobione i wypchnięte
    2026-12-01 (logika gramatyki, zadania w sesji, postęp, kopia).
-3. ~~Moduł „Gramatyka”~~ — zrobione 2026-12-01 (lista tematów, karta tematu, sesja
-   z tematu, podsumowanie). Czeka na push.
+3. ~~Moduł „Gramatyka”~~ — zrobione i wypchnięte 2026-12-01 (lista tematów, karta
+   tematu, sesja z tematu, podsumowanie).
 4. **Czytanki** — `find_gap_candidates`, `build_text_exercise`,
    `build_find_exercise`, `inflect_like`; ekran z lukami w tekście i „znajdź słowa”.
    **Atrybucja z pola `credit` musi być widoczna przy każdym tekście gov.uk (OGL v3).**
