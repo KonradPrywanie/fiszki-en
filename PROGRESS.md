@@ -8,11 +8,9 @@ tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
 (publiczne, gałąź `main`). Wdrożone: etap 1, poprawka wymowy pod iPhone'a
 (potwierdzona przez Konrada), tryby zadań „Odsłuch i wpisz” i „Wszystko +
-gramatyka” oraz moduł „Gramatyka” (wypchnięte 2026-12-01; te trzy na iPhonie
-jeszcze niesprawdzone).
-
-**Moduł „Czytanie” — zrobiony 2026-12-01, commit lokalny.** Na Renderze pojawi
-się dopiero po `git push` (każdy push to wdrożenie — wypychamy na polecenie Konrada).
+gramatyka”, moduł „Gramatyka” oraz moduł „Czytanie” (wypchnięte 2026-12-01; te
+cztery na iPhonie jeszcze niesprawdzone). Każdy push to wdrożenie — wypychamy na
+polecenie Konrada.
 
 ## Zasady projektu
 
@@ -269,7 +267,7 @@ przeniesionymi z `test_core.py`, potem ekran.
    2026-12-01 (logika gramatyki, zadania w sesji, postęp, kopia).
 3. ~~Moduł „Gramatyka”~~ — zrobione i wypchnięte 2026-12-01 (lista tematów, karta
    tematu, sesja z tematu, podsumowanie).
-4. ~~Czytanki~~ — zrobione 2026-12-01, commit lokalny (silnik luk, „znajdź słowa”,
+4. ~~Czytanki~~ — zrobione i wypchnięte 2026-12-01 (silnik luk, „znajdź słowa”,
    własne teksty, wyniki, kopia i import; atrybucja z pola `credit` pod każdym tekstem).
 5. **Statystyki z kalendarzem** — siatka 12 tygodni, cel dzienny, wykres 30 dni,
    lista trudnych słów, postęp w kategoriach. Logika (`activity.ts`, `stats.ts`)
