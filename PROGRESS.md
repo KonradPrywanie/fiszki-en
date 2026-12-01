@@ -6,9 +6,9 @@ tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 
 **Ostatnia aktualizacja: 2026-12-01 — aplikacja jest wdrożona na Renderze
 i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
-(publiczne, gałąź `main`). Wdrożone: etap 1 i poprawka wymowy pod iPhone'a
-(potwierdzona przez Konrada). Gotowe lokalnie, czeka na push: tryby zadań
-„Odsłuch i wpisz” oraz „Wszystko + gramatyka”.
+(publiczne, gałąź `main`). Wdrożone: etap 1, poprawka wymowy pod iPhone'a
+(potwierdzona przez Konrada) oraz tryby zadań „Odsłuch i wpisz” i „Wszystko +
+gramatyka” (wypchnięte 2026-12-01; na iPhonie jeszcze niesprawdzone).
 
 ## Zasady projektu
 
@@ -182,8 +182,8 @@ Kolejność według przydatności na telefonie. Każdy krok: najpierw logika z t
 przeniesionymi z `test_core.py`, potem ekran.
 
 1. ~~Wdrożenie~~ — zrobione 2026-12-01 (GitHub, Render, iPhone).
-2. ~~Tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”~~ — zrobione 2026-12-01
-   (logika gramatyki, zadania w sesji, postęp, kopia). Czeka na push.
+2. ~~Tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”~~ — zrobione i wypchnięte
+   2026-12-01 (logika gramatyki, zadania w sesji, postęp, kopia).
 3. **Moduł „Gramatyka”** — to, czego tryb mieszany nie daje: lista 36 tematów
    w 7 grupach z paskiem opanowania i licznikiem zaległych, karta tematu („Kiedy
    używamy”, tabela form z odsłuchem, „Uważaj na to”), sesja z jednego tematu
