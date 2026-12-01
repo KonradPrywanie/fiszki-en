@@ -40,7 +40,11 @@ export function SessionFrame({ view, subtitle, footer, children }: FrameProps) {
   return (
     <Screen
       top={
-        <div className="pt-[env(safe-area-inset-top)]">
+        <div>
+          {/* Pasek pod notchem: w zainstalowanej PWA na iOS zegar i bateria są
+              białe (status bar „black-translucent”), więc tło pod nimi musi być
+              ciemne także na jasnych ekranach sesji. Poza iPhonem ma wysokość 0. */}
+          <div className="bg-brand-900 pt-[env(safe-area-inset-top)]" />
           <div className="flex items-center justify-between gap-3 px-4 pt-3">
             <button
               type="button"
