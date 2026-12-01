@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { AppStore, type StoreDeps } from './store'
 import { FiszkiDb } from '@/db/db'
 import { loadAll } from '@/db/repo'
+import { gapCountFor, type ReadingText } from '@/domain/reading'
 import { mulberry32 } from '@/domain/rng'
 import { isLearned, seen } from '@/domain/sm2'
 import { parseImportFile } from '@/domain/transfer'
@@ -17,6 +18,7 @@ import { TODAY, plain, readData, readGrammar } from '@/test/helpers'
 const WORDS = readData<RawWord[]>('words.json')
 const HEADS = readData<string[]>('lexicon-grammar.json')
 const GRAMMAR = readGrammar()
+const TEXTS = readData<ReadingText[]>('texts.json')
 
 let dbCounter = 0
 
@@ -33,6 +35,7 @@ function makeStore(
       if (url.endsWith('words.json')) return WORDS
       if (url.endsWith('lexicon-grammar.json')) return HEADS
       if (url.endsWith('/grammar.json')) return GRAMMAR
+      if (url.endsWith('/texts.json')) return TEXTS
       throw new Error(`nieznany adres ${url}`)
     },
     ...overrides,
@@ -243,7 +246,9 @@ describe('AppStore + IndexedDB', () => {
     const payload = parseImportFile(JSON.stringify(desktop))
 
     const merged = await store.applyImport(payload, 'merge')
-    expect(merged).toEqual({ words: 3, added: 2, updated: 0, kept: 0, grammar: 0 })
+    expect(merged).toEqual({
+      words: 3, added: 2, updated: 0, kept: 0, grammar: 0, textResults: 0, userTexts: 0,
+    })
     expect(store.progress.has(local)).toBe(true)
     expect(store.session).toBeNull() // trwająca sesja została zakończona
     expect((await loadAll(db)).progress.size).toBe(3)
@@ -669,5 +674,286 @@ describe('moduł „Gramatyka”: sesja z jednego tematu', () => {
     expect(topic?.exercises).toContain(view.ex)
     expect(store.grammarProgress.get(view.ex.id)?.first).toBe(TODAY)
     expect(store.exportBackup().grammar_progress[view.ex.id]).toMatchObject({ correct: 1 })
+  })
+})
+
+describe('moduł „Czytanie”', () => {
+  const ARTICLE =
+    'The company announced on Monday that it will move its headquarters to a new office in the ' +
+    'city centre.\n\nThe board approved the budget last week and the deadline for the move is the ' +
+    'end of June. A spokesperson said the decision was based on rising costs and the need for a ' +
+    'more flexible workplace. Several employees have visited the site and the manager confirmed ' +
+    'that the furniture will arrive before the staff.'
+  const FIRST = TEXTS[0] as ReadingText
+
+  async function ready(db = new FiszkiDb(`test-${++dbCounter}`)): Promise<AppStore> {
+    const store = makeStore(db)
+    await store.init()
+    await store.ensureTexts()
+    return store
+  }
+
+  it('teksty są pobierane dopiero przy wejściu w czytanki, i tylko raz', async () => {
+    const asked: string[] = []
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`), {
+      fetchJson: async (url) => {
+        asked.push(url)
+        if (url.endsWith('words.json')) return WORDS
+        if (url.endsWith('lexicon-grammar.json')) return HEADS
+        return TEXTS
+      },
+    })
+    await store.init()
+    expect(asked).toEqual(['/data/words.json', '/data/lexicon-grammar.json'])
+    expect([store.builtinTexts, store.textsStatus, store.texts]).toEqual([null, 'idle', []])
+
+    const loading = store.ensureTexts()
+    expect(store.textsStatus).toBe('loading')
+    expect(await loading).toBe(true)
+    expect(await store.ensureTexts()).toBe(true)
+    expect(asked.filter((u) => u.endsWith('/texts.json'))).toHaveLength(1)
+    expect(store.texts).toHaveLength(68)
+    expect(store.textsStatus).toBe('ready')
+  })
+
+  it('luki: słowa z etapu, sprawdzenie zapisuje powtórki, aktywność i wynik tekstu', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = await ready(db)
+    expect(store.startText('nie_ma_takiego')).toBe('Nie ma takiego tekstu.')
+    expect(store.startText(FIRST.id)).toBeNull()
+    const run = store.reading
+    if (run?.mode !== 'gaps') throw new Error('oczekiwano tekstu z lukami')
+    const gaps = run.ex.gaps
+    const n = gaps.length
+    expect(n).toBe(gapCountFor(FIRST.body))
+    expect(gaps.every((g) => g.word.stage === 1)).toBe(true) // ustawienie domyślne: etap I
+    expect(gaps.every((g) => g.options.includes(g.answer))).toBe(true)
+    expect(run.score).toBeNull()
+
+    // Pierwsza luka źle, druga samym hasłem, reszta formą z tekstu.
+    const givens = gaps.map((g, i) => (i === 0 ? 'zzzz' : i === 1 ? g.word.en : g.answer))
+    const score = store.checkReading(givens)
+    expect(score).toEqual({ correct: n - 1, total: n, pct: Math.floor((100 * (n - 1)) / n) })
+    expect(store.reading?.score).toEqual(score)
+    expect(gaps.map((g) => g.correct)).toEqual(gaps.map((_, i) => i !== 0))
+    expect(gaps[0]?.given).toBe('zzzz')
+    expect(store.checkReading(givens)).toBeNull() // drugie „Sprawdź” niczego nie dopisuje
+
+    // Każda luka — trafiona czy nie — zalicza się do powtórek swojego słowa.
+    expect(store.progress.size).toBe(n)
+    expect(store.progress.get(gaps[0]?.word.id ?? '')).toMatchObject({ correct: 0, wrong: 1, due: TODAY })
+    expect(store.progress.get(gaps[1]?.word.id ?? '')).toMatchObject({ correct: 1, wrong: 0, ivl: 1 })
+    expect(store.activity.get(TODAY)).toBe(n)
+    expect(store.textResults.get(FIRST.id)).toEqual({ done: 1, best: score?.pct, gaps: n, last: TODAY })
+
+    await store.flush()
+    const stored = await loadAll(db)
+    expect(plain(stored.progress)).toEqual(plain(store.progress))
+    expect(stored.activity.get(TODAY)).toBe(n)
+    expect(Object.fromEntries(stored.textResults)).toEqual(Object.fromEntries(store.textResults))
+
+    // „Jeszcze raz”: nowe ćwiczenie, a słowa dopiero co zaliczone ustępują innym.
+    const before = gaps.map((g) => g.word.id)
+    expect(store.startText(FIRST.id)).toBeNull()
+    const again = store.reading
+    if (again?.mode !== 'gaps') throw new Error('oczekiwano tekstu z lukami')
+    expect(again.seq).not.toBe(run.seq)
+    expect(again.score).toBeNull()
+    expect(again.ex.gaps.map((g) => g.word.id)).not.toEqual(before)
+    store.checkReading(again.ex.gaps.map((g) => g.answer))
+    expect(store.textResults.get(FIRST.id)).toMatchObject({ done: 2, best: 100 })
+    store.endReading()
+    expect(store.reading).toBeNull()
+  })
+
+  it('„Znajdź słowa w tekście”: tekst bez luk, osiem znaczeń, ten sam zapis', async () => {
+    const store = await ready()
+    store.setSettings({ read_mode: 'find' })
+    expect(store.startText(FIRST.id)).toBeNull()
+    const run = store.reading
+    if (run?.mode !== 'find') throw new Error('oczekiwano ćwiczenia „znajdź słowa”')
+    expect(run.ex.body).toBe(FIRST.body)
+    const targets = run.ex.targets
+    expect(targets).toHaveLength(8)
+    expect(targets.every((t) => t.pl !== '' && FIRST.body.includes(t.answer))).toBe(true)
+
+    const score = store.checkReading(targets.map((t) => t.answer.toUpperCase()))
+    expect(score).toEqual({ correct: 8, total: 8, pct: 100 })
+    expect(store.activity.get(TODAY)).toBe(8)
+    expect(store.progress.size).toBe(8)
+    expect(store.textResults.get(FIRST.id)).toEqual({ done: 1, best: 100, gaps: 8, last: TODAY })
+  })
+
+  it('etap „wszystko”: luki mogą pochodzić także z etapu II', async () => {
+    const store = await ready()
+    expect(store.stagePool.length).toBe(WORDS.filter((w) => w.stage === 1).length)
+    store.setSettings({ stage: 'all', category: 'business', level: 'C1' })
+    // Kategoria i poziom nie zawężają czytanek — tylko etap.
+    expect(store.stagePool).toHaveLength(5744)
+    store.setSettings({ stage: '2' })
+    expect(store.stagePool.every((w) => w.stage === 2)).toBe(true)
+  })
+
+  it('własny tekst: dodanie, ćwiczenie, odświeżenie strony, usunięcie razem z wynikiem', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = await ready(db)
+    const short = store.addUserText({ title: 'x', body: 'Too short to be useful.', level: 'B1' })
+    expect(short).toMatchObject({ ok: false })
+    expect(store.userTexts).toEqual([])
+
+    const added = store.addUserText({ title: '  Przeprowadzka firmy ', body: ARTICLE, level: 'B2' })
+    if (!added.ok) throw new Error(added.message)
+    expect(added.text).toMatchObject({ id: 'user_1', title: 'Przeprowadzka firmy', level: 'B2', source: 'user' })
+    expect(store.texts).toHaveLength(69)
+    expect(store.texts.at(-1)).toBe(added.text)
+
+    expect(store.startText('user_1')).toBeNull()
+    const n = store.reading?.mode === 'gaps' ? store.reading.ex.gaps.length : 0
+    expect(n).toBeGreaterThanOrEqual(5)
+    expect(store.checkReading([])).toEqual({ correct: 0, total: n, pct: 0 }) // puste pola = błędy
+    expect(store.textResults.get('user_1')).toEqual({ done: 1, best: 0, gaps: n, last: TODAY })
+    await store.flush()
+
+    // „Odświeżenie”: własne teksty są od razu, bez pobierania wbudowanych.
+    const reopened = makeStore(db)
+    await reopened.init()
+    expect(reopened.userTexts).toEqual([added.text])
+    expect(reopened.texts.map((t) => t.id)).toEqual(['user_1'])
+    expect(reopened.textResults.get('user_1')?.done).toBe(1)
+    expect(reopened.startText('user_1')).toBeNull()
+
+    // Drugi tekst dostaje kolejny numer; usunięcie pierwszego zabiera też jego wynik.
+    const second = reopened.addUserText({ title: '', body: `${ARTICLE} Extra sentence.`, level: 'B1' })
+    expect(second.ok && second.text.id).toBe('user_2')
+    expect(second.ok && second.text.title).toBe('Mój tekst')
+    reopened.removeUserText('user_1')
+    expect(reopened.reading).toBeNull() // otwarty tekst został usunięty
+    expect(reopened.userTexts.map((t) => t.id)).toEqual(['user_2'])
+    expect(reopened.textResults.has('user_1')).toBe(false)
+    await reopened.flush()
+    const stored = await loadAll(db)
+    expect(stored.userTexts.map((t) => t.id)).toEqual(['user_2'])
+    expect(stored.textResults.has('user_1')).toBe(false)
+    // Numer usuniętego tekstu nie wraca, dopóki istnieje wyższy.
+    const third = reopened.addUserText({ title: 'Trzeci', body: `${ARTICLE} Another one.`, level: 'B1' })
+    expect(third.ok && third.text.id).toBe('user_3')
+    expect(reopened.storageWarning).toBeNull()
+  })
+
+  it('czytanka, sesja słówek i sesja tematu nie biegną naraz', async () => {
+    const store = await ready()
+    await store.ensureGrammar()
+    store.startFree()
+    store.startText(FIRST.id)
+    expect([store.session, store.view, store.grammarRun]).toEqual([null, null, null])
+    expect(store.reading).not.toBeNull()
+    store.startFree()
+    expect(store.reading).toBeNull()
+    store.startText(FIRST.id)
+    store.startTopic('present_perfect')
+    expect(store.reading).toBeNull()
+  })
+
+  it('brak sieci przy pobieraniu tekstów: własne teksty działają, a stan mówi dlaczego', async () => {
+    let online = false
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`), {
+      fetchJson: async (url) => {
+        if (url.endsWith('words.json')) return WORDS
+        if (url.endsWith('lexicon-grammar.json')) return HEADS
+        if (!online) throw new Error('Brak połączenia')
+        return TEXTS
+      },
+    })
+    await store.init()
+    expect(await store.ensureTexts()).toBe(false)
+    expect(store.textsStatus).toBe('error')
+    const added = store.addUserText({ title: 'Offline', body: ARTICLE, level: 'B1' })
+    expect(added.ok).toBe(true)
+    expect(store.startText('user_1')).toBeNull()
+
+    online = true
+    expect(await store.ensureTexts()).toBe(true) // „Spróbuj ponownie”
+    expect(store.texts).toHaveLength(69)
+  })
+
+  it('kopia i import przenoszą wyniki tekstów i własne teksty', async () => {
+    const phone = await ready()
+    phone.addUserText({ title: 'Z telefonu', body: ARTICLE, level: 'B2' })
+    for (const id of [FIRST.id, 'user_1']) {
+      phone.startText(id)
+      const run = phone.reading
+      if (run?.mode !== 'gaps') throw new Error('oczekiwano tekstu z lukami')
+      phone.checkReading(run.ex.gaps.map((g) => g.answer))
+    }
+    const file = JSON.stringify(phone.exportBackup())
+
+    // Laptop ma własny, INNY tekst pod tym samym numerem.
+    const laptopDb = new FiszkiDb(`test-${++dbCounter}`)
+    const laptop = await ready(laptopDb)
+    laptop.addUserText({ title: 'Z laptopa', body: `${ARTICLE} Written on the laptop.`, level: 'C1' })
+    const summary = await laptop.applyImport(parseImportFile(file), 'merge')
+    expect(summary).toMatchObject({ userTexts: 2, textResults: 2 })
+    expect(laptop.userTexts.map((t) => [t.id, t.title])).toEqual([
+      ['user_1', 'Z laptopa'],
+      ['user_2', 'Z telefonu'],
+    ])
+    expect(laptop.textResults.get('user_2')).toMatchObject({ done: 1, best: 100 })
+    expect(laptop.textResults.has('user_1')).toBe(false)
+    expect(laptop.textResults.get(FIRST.id)).toEqual(phone.textResults.get(FIRST.id))
+    const stored = await loadAll(laptopDb)
+    expect(stored.userTexts).toEqual(laptop.userTexts)
+    expect(Object.fromEntries(stored.textResults)).toEqual(Object.fromEntries(laptop.textResults))
+
+    // Ponowne scalenie tej samej kopii niczego nie dubluje.
+    await laptop.applyImport(parseImportFile(file), 'merge')
+    expect(laptop.userTexts).toHaveLength(2)
+
+    // „Zastąp” kopią z telefonu: zostaje dokładnie to, co było w telefonie.
+    await laptop.applyImport(parseImportFile(file), 'replace')
+    expect(laptop.userTexts).toEqual(phone.userTexts)
+    expect(Object.fromEntries(laptop.textResults)).toEqual(Object.fromEntries(phone.textResults))
+
+    // Sam plik wyników z wersji okienkowej: własnych tekstów i słówek nie rusza.
+    const words = laptop.progress.size
+    const desktop = { [FIRST.id]: { done: 5, best: 90, gaps: 9, last: '2026-03-01' } }
+    await laptop.applyImport(parseImportFile(JSON.stringify(desktop)), 'replace')
+    expect(Object.fromEntries(laptop.textResults)).toEqual(desktop)
+    expect(laptop.userTexts).toEqual(phone.userTexts)
+    expect(laptop.progress.size).toBe(words)
+    expect((await loadAll(laptopDb)).userTexts).toEqual(phone.userTexts)
+  })
+})
+
+describe('aktualizacja bazy w przeglądarce (wersja 2 → 3)', () => {
+  it('postęp słówek i gramatyki z wersji bez czytanek zostaje nietknięty', async () => {
+    const name = `test-${++dbCounter}`
+    // Baza w kształcie z wdrożenia z gramatyką: bez tabel czytanek.
+    const v2 = new Dexie(name)
+    v2.version(1).stores({ progress: 'id', activity: 'date', kv: 'key' })
+    v2.version(2).stores({ grammar: 'id' })
+    const state = { last: '2026-03-15', correct: 3, wrong: 1, ivl: 15, rep: 3, ef: 2.36, due: '2026-03-30', first: '2026-03-01' }
+    await v2.table('progress').put({ id: 'business:noun:invoice', ...state })
+    await v2.table('grammar').put({ id: 'present_simple#0', ...state })
+    await v2.table('activity').put({ date: '2026-03-15', count: 12 })
+    await v2.table('kv').put({ key: 'settings', value: { mode: 'everything', new_per_day: 20, stage: 'all' } })
+    v2.close()
+
+    const db = new FiszkiDb(name)
+    const store = makeStore(db)
+    await store.init()
+    expect(store.storageWarning).toBeNull()
+    expect(plain(store.progress)).toEqual({ 'business:noun:invoice': state })
+    expect(plain(store.grammarProgress)).toEqual({ 'present_simple#0': state })
+    expect(store.activity.get('2026-03-15')).toBe(12)
+    expect(store.settings).toMatchObject({ mode: 'everything', new_per_day: 20, stage: 'all', read_mode: 'gaps' })
+    expect([store.userTexts, store.textResults.size]).toEqual([[], 0])
+
+    // Nowe tabele działają od razu.
+    await store.ensureTexts()
+    store.startText((TEXTS[0] as ReadingText).id)
+    store.checkReading([])
+    await store.flush()
+    expect(store.storageWarning).toBeNull()
+    expect((await loadAll(db)).textResults.size).toBe(1)
   })
 })

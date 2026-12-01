@@ -7,10 +7,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   installSpeechUnlock,
+  isSpeaking,
   listVoices,
   speak,
   speakSlow,
+  speakText,
   speechAvailable,
+  splitForSpeech,
   stopSpeaking,
 } from './speech'
 
@@ -21,8 +24,15 @@ class FakeUtterance {
   lang = ''
   rate = 1
   volume = 1
+  private listeners: Record<string, Array<() => void>> = {}
   constructor(public text: string) {}
-  addEventListener(): void {}
+  addEventListener(type: string, listener: () => void): void {
+    ;(this.listeners[type] ??= []).push(listener)
+  }
+  /** Przeglądarka zgłasza zdarzenie odczytu („end”, „error”). */
+  emit(type: string): void {
+    for (const listener of this.listeners[type] ?? []) listener()
+  }
 }
 
 interface FakeVoice {
@@ -200,6 +210,74 @@ describe('zlecanie odczytu', () => {
     expect(speak('', PREFS)).toBeNull()
     speak('  ice \n  cream ', PREFS)
     expect(synth.calls).toEqual(['speak:ice cream'])
+  })
+})
+
+describe('długi tekst (czytanka)', () => {
+  it('dzieli tekst na zdania — także po nowej linii i z cudzysłowem po kropce', () => {
+    const text = 'First sentence here. Second one, with a comma!\nThird line without a dot\n\n"Quoted end." Last?'
+    expect(splitForSpeech(text)).toEqual([
+      'First sentence here.',
+      'Second one, with a comma!',
+      'Third line without a dot',
+      '"Quoted end."',
+      'Last?',
+    ])
+    expect(splitForSpeech('  \n ')).toEqual([])
+  })
+
+  it('bardzo długie zdanie dzieli na przecinkach, niczego nie gubiąc', () => {
+    const sentence = `${Array.from({ length: 40 }, (_, i) => `item number ${i}`).join(', ')}.`
+    const chunks = splitForSpeech(sentence)
+    expect(chunks.length).toBeGreaterThan(1)
+    expect(chunks.every((c) => c.length <= 262)).toBe(true)
+    expect(chunks.join(' ')).toBe(sentence)
+    expect(chunks.slice(0, -1).every((c) => c.endsWith(','))).toBe(true)
+  })
+
+  it('zleca wszystkie zdania po kolei; koniec zgłasza raz, po ostatnim', () => {
+    const onEnd = vi.fn()
+    expect(speakText('One. Two.\nThree.', PREFS, { onEnd })).toBe(true)
+    expect(synth.calls).toEqual(['speak:One.', 'speak:Two.', 'speak:Three.'])
+    synth.heard[0]?.emit('end')
+    expect(onEnd).not.toHaveBeenCalled()
+    synth.heard[2]?.emit('end')
+    synth.heard[2]?.emit('error')
+    expect(onEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('„wolniej” czyta każde zdanie w tempie 0,55', () => {
+    speakText('One. Two.', PREFS, { slow: true })
+    expect(synth.heard.map((u) => u.rate)).toEqual([0.55, 0.55])
+    expect(synth.heard.map((u) => u.lang)).toEqual(['en-US', 'en-US'])
+  })
+
+  it('nowy odczyt przerywa czytankę tak samo jak pojedyncze słowo', () => {
+    speakText('One. Two.', PREFS)
+    speakText('Three. Four.', PREFS)
+    expect(synth.calls).toEqual(['speak:One.', 'speak:Two.', 'cancel'])
+    vi.advanceTimersByTime(300)
+    expect(synth.calls.slice(3)).toEqual(['speak:Three.', 'speak:Four.'])
+    expect(synth.lost).toEqual([])
+  })
+
+  it('isSpeaking: w trakcie odczytu i w czasie czekania na ciszę po przerwaniu', () => {
+    expect(isSpeaking()).toBe(false)
+    speakText('One. Two.', PREFS)
+    expect(isSpeaking()).toBe(true)
+    synth.finish()
+    expect(isSpeaking()).toBe(false)
+    speak('one', PREFS)
+    speak('two', PREFS) // czeka, aż przeglądarka zamilknie
+    synth.finish()
+    expect(isSpeaking()).toBe(true)
+    stopSpeaking()
+    expect(isSpeaking()).toBe(false)
+  })
+
+  it('pusty tekst niczego nie zleca', () => {
+    expect(speakText(' \n ', PREFS)).toBe(false)
+    expect(synth.calls).toEqual([])
   })
 })
 

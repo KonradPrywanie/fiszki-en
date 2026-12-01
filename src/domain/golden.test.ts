@@ -49,10 +49,34 @@ import {
   reviewedToday,
 } from './plan'
 import { pyRound, pyRoundTo } from './pyround'
-import { isDue, isLearned, nextIntervals, recordAnswer, seen, sm2Next } from './sm2'
+import {
+  buildFindExercise,
+  buildTextExercise,
+  findGapCandidates,
+  gapCountFor,
+  inflectLike,
+  nextUserTextId,
+  recordTextResult,
+  textStats,
+  wordCount,
+  type GapCandidate,
+  type ReadingText,
+  type TextExercise,
+  type TextResult,
+  type TextsProgress,
+} from './reading'
+import {
+  isDue,
+  isLearned,
+  newState,
+  nextIntervals,
+  recordAnswer,
+  seen,
+  sm2Next,
+} from './sm2'
 import { categoryStats, hardWords, totals } from './stats'
-import type { Activity, Grade, GradeInput, Progress, WordState } from './types'
-import { prepWords, stageStats, wordStage } from './words'
+import type { Activity, Grade, GradeInput, Progress, Word, WordState } from './types'
+import { STAGE1, prepWords, stageStats, wordStage } from './words'
 import { plain, readData, readGrammar, readWords, seeded } from '@/test/helpers'
 
 interface Golden {
@@ -121,7 +145,35 @@ interface Golden {
     due_only_ids: string[][]
     full: Array<[topic: number, exercise: number, sentence: string]>
   }
+  reading: {
+    today: string
+    stage1: number
+    texts: Array<{
+      id: string
+      words: number
+      max_gaps: number
+      cands: number
+      cands_sha: string
+      cands1: number
+      cands1_sha: string
+      cands_b2: number
+      gaps_none: GapRow[]
+      gaps_prog: GapRow[]
+      gaps_all8: GapRow[]
+      find_prog: Array<[pl: string, answer: string, wordId: string]>
+    }>
+    inflect_distractors: string[]
+    inflect_grid: Array<[base: string, answer: string, results: string[]]>
+    inflect_real: Array<[word: string, base: string, answer: string, result: string]>
+    result_ops: Array<[day: number, textId: string, correct: number, total: number]>
+    results: Record<string, TextResult>
+    stats: Record<string, { done: number; best: number; gaps: number }>
+    next_ids: Array<[textIds: Array<string | null>, resultIds: string[], next: string]>
+  }
 }
+
+/** Luka we wzorcu: [pozycja w tekście, forma z tekstu, identyfikator hasła]. */
+type GapRow = [start: number, answer: string, wordId: string]
 
 const golden = JSON.parse(
   readFileSync(fileURLToPath(new URL('./__golden__/golden.json', import.meta.url)), 'utf8'),
@@ -381,6 +433,146 @@ describe('wzorzec z core.py — gramatyka', () => {
         .sort(),
     )
     expect(dueOnly).toEqual(g.due_only_ids)
+  })
+})
+
+describe('wzorzec z core.py — czytanki', () => {
+  const r = golden.reading
+  const texts = readData<ReadingText[]>('texts.json')
+  const stage1 = words.filter((w) => wordStage(w) === STAGE1)
+
+  /**
+   * Postęp wyliczany z numeru hasła — ta sama reguła co `reading_state`
+   * w `scripts/build_data.py`. Pokrywa wszystkie kombinacje „opanowane”
+   * × „do powtórki”, od których zależy wybór luk.
+   */
+  const progress: Progress = new Map()
+  const STATES: ReadonlyArray<readonly [ivl: number, due: number]> = [
+    [30, 12], [30, 12], [4, -1], [4, -1], [25, 0], [6, 3], [6, 3],
+  ]
+  words.forEach((w, i) => {
+    const k = (i * 7919) % 10
+    if (k < 3) return
+    const [ivl, due] = STATES[k - 3] as readonly [number, number]
+    progress.set(w.id, {
+      ...newState(),
+      ivl,
+      rep: 2,
+      correct: 2,
+      last: addDays(r.today, -1),
+      due: addDays(r.today, due),
+    })
+  })
+
+  const candSha = (cands: ReadonlyArray<GapCandidate<Word>>) =>
+    sha256(cands.map((g) => `${g.start}\t${g.end}\t${g.text}\t${g.word.id}`).join('\n'))
+
+  const gapRows = (ex: TextExercise<Word>): GapRow[] => {
+    const rows: GapRow[] = []
+    let pos = 0
+    for (const part of ex.parts) {
+      if (part.kind === 'text') {
+        pos += part.text.length
+      } else {
+        const g = ex.gaps[part.index]
+        if (!g) throw new Error(`brak luki ${part.index}`)
+        rows.push([pos, g.answer, g.word.id])
+        pos += g.answer.length
+      }
+    }
+    return rows
+  }
+
+  it('wzorzec obejmuje wszystkie teksty i ten sam zbiór haseł etapu I', () => {
+    expect(r.texts.map((t) => t.id)).toEqual(texts.map((t) => t.id))
+    expect(stage1.length).toBe(r.stage1)
+  })
+
+  it('liczba słów i liczba luk każdego tekstu', () => {
+    for (const [i, t] of texts.entries()) {
+      const want = r.texts[i]
+      expect(wordCount(t.body), t.id).toBe(want?.words)
+      expect(gapCountFor(t.body), t.id).toBe(want?.max_gaps)
+    }
+  })
+
+  it('find_gap_candidates: te same słowa w tych samych miejscach (cała baza, etap I, filtr poziomu)', () => {
+    const diffs: string[] = []
+    for (const [i, t] of texts.entries()) {
+      const want = r.texts[i]
+      const all = findGapCandidates(t.body, words)
+      const first = findGapCandidates(t.body, stage1)
+      if (all.length !== want?.cands || candSha(all) !== want.cands_sha) diffs.push(`${t.id}: cała baza`)
+      if (first.length !== want?.cands1 || candSha(first) !== want.cands1_sha) diffs.push(`${t.id}: etap I`)
+      if (findGapCandidates(t.body, words, 'B2').length !== want?.cands_b2) diffs.push(`${t.id}: B2`)
+    }
+    expect(diffs).toEqual([])
+  })
+
+  it('build_text_exercise: te same luki bez postępu, z postępem i na całej bazie', () => {
+    const rng = seeded(11)
+    for (const [i, t] of texts.entries()) {
+      const want = r.texts[i]
+      const maxGaps = gapCountFor(t.body)
+      const none = buildTextExercise(t, stage1, { today: r.today, rng, maxGaps })
+      const withProgress = buildTextExercise(t, stage1, { progress, today: r.today, rng, maxGaps })
+      const all8 = buildTextExercise(t, words, { progress: new Map(), today: r.today, rng, maxGaps: 8 })
+      expect(gapRows(none), `${t.id}: bez postępu`).toEqual(want?.gaps_none)
+      expect(gapRows(withProgress), `${t.id}: z postępem`).toEqual(want?.gaps_prog)
+      expect(gapRows(all8), `${t.id}: cała baza`).toEqual(want?.gaps_all8)
+      // Fragmenty i luki składają się z powrotem w oryginalny tekst.
+      const rebuilt = withProgress.parts
+        .map((p) => (p.kind === 'text' ? p.text : withProgress.gaps[p.index]?.answer))
+        .join('')
+      expect(rebuilt, t.id).toBe(t.body)
+    }
+  })
+
+  it('postęp zmienia wybór luk (wzorzec naprawdę sprawdza preferencje)', () => {
+    const changed = r.texts.filter((t) => JSON.stringify(t.gaps_none) !== JSON.stringify(t.gaps_prog))
+    expect(changed.length).toBeGreaterThan(r.texts.length / 2)
+  })
+
+  it('build_find_exercise: te same słowa do znalezienia i te same znaczenia', () => {
+    for (const [i, t] of texts.entries()) {
+      const ex = buildFindExercise(t, stage1, { progress, today: r.today, count: 8 })
+      expect(ex.body).toBe(t.body)
+      expect(ex.targets.map((x) => [x.pl, x.answer, x.word.id]), t.id).toEqual(r.texts[i]?.find_prog)
+    }
+  })
+
+  it(`inflect_like: siatka przypadków brzegowych i ${golden.reading.inflect_real.length} form z tekstów`, () => {
+    const diffs: string[] = []
+    for (const [base, answer, results] of r.inflect_grid) {
+      r.inflect_distractors.forEach((d, n) => {
+        const got = inflectLike(d, base, answer)
+        if (got !== results[n]) diffs.push(`${d} jak ${base}→${answer}: ${got}, a core.py: ${results[n]}`)
+      })
+    }
+    for (const [word, base, answer, want] of r.inflect_real) {
+      const got = inflectLike(word, base, answer)
+      if (got !== want) diffs.push(`${word} jak ${base}→${answer}: ${got}, a core.py: ${want}`)
+    }
+    expect(diffs.slice(0, 10)).toEqual([])
+  })
+
+  it('wyniki tekstów po tygodniu czytania', () => {
+    const tprog: TextsProgress = new Map()
+    for (const [day, textId, correct, total] of r.result_ops) {
+      recordTextResult(tprog, textId, correct, total, addDays(r.today, day))
+    }
+    expect(Object.fromEntries(tprog)).toEqual(r.results)
+    for (const [textId, want] of Object.entries(r.stats)) {
+      expect(textStats({ id: textId }, tprog), textId).toEqual(want)
+    }
+  })
+
+  it('identyfikator kolejnego własnego tekstu', () => {
+    for (const [textIds, resultIds, want] of r.next_ids) {
+      const list = textIds.map((id) => (id === null ? {} : { id }))
+      const results: TextsProgress = new Map(resultIds.map((id) => [id, { done: 1, best: 0, gaps: 0 }]))
+      expect(nextUserTextId(list, results), JSON.stringify([textIds, resultIds])).toBe(want)
+    }
   })
 })
 

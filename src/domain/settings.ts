@@ -1,7 +1,7 @@
 /**
  * Ustawienia sesji — te same klucze co `settings.json` wersji okienkowej
  * (`mode`, `category`, `direction`, `num_options`, `session_len`, `level`,
- * `stage`, `new_per_day`, `tts_speed`), plus dwa własne dla przeglądarki
+ * `stage`, `new_per_day`, `tts_speed`, `read_mode`), plus dwa własne dla przeglądarki
  * (`tts_voice` ma tu inne znaczenie, `auto_speak` nie istnieje w okienkowej).
  */
 import { DEFAULT_NEW_PER_DAY, NEW_PER_DAY_CHOICES } from './plan'
@@ -11,6 +11,8 @@ import { LEVELS } from './words'
 export type Direction = 'en_pl' | 'pl_en'
 export type StageChoice = '1' | '2' | 'all'
 export type SpeechSpeed = 'slow' | 'normal' | 'fast'
+/** Rodzaj ćwiczenia w czytankach: luki w tekście albo szukanie słów po znaczeniu. */
+export type ReadMode = 'gaps' | 'find'
 
 export interface Settings {
   /** Tryb zadań. */
@@ -33,6 +35,8 @@ export interface Settings {
   tts_speed: SpeechSpeed
   /** Czy czytać słowo na głos bez naciskania przycisku. */
   auto_speak: boolean
+  /** Czytanki: rodzaj ćwiczenia (klucz `read_mode` z wersji okienkowej). */
+  read_mode: ReadMode
 }
 
 /** Tryby zadań w kolejności z wersji okienkowej. */
@@ -54,6 +58,10 @@ export function usesDirection(mode: SessionMode): boolean {
 export function usesGapOptions(mode: SessionMode): boolean {
   return mode === 'gap' || mode === 'mixed'
 }
+export const READ_MODE_CHOICES: ReadonlyArray<readonly [ReadMode, string]> = [
+  ['gaps', 'Uzupełnij luki'],
+  ['find', 'Znajdź słowa w tekście'],
+]
 export const NUM_OPTIONS_CHOICES = [3, 4, 5] as const
 export const SESSION_LEN_CHOICES = [10, 15, 25, 40] as const
 export const SPEED_CHOICES: ReadonlyArray<readonly [SpeechSpeed, string]> = [
@@ -75,6 +83,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   tts_voice: '',
   tts_speed: 'normal',
   auto_speak: true,
+  read_mode: 'gaps',
 }
 
 function oneOf<T>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -115,5 +124,6 @@ export function clampSettings(
     tts_voice: typeof r.tts_voice === 'string' ? r.tts_voice : d.tts_voice,
     tts_speed: oneOf<SpeechSpeed>(r.tts_speed, ['slow', 'normal', 'fast'], d.tts_speed),
     auto_speak: typeof r.auto_speak === 'boolean' ? r.auto_speak : d.auto_speak,
+    read_mode: oneOf<ReadMode>(r.read_mode, ['gaps', 'find'], d.read_mode),
   }
 }

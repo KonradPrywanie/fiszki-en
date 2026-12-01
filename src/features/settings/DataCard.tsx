@@ -3,8 +3,9 @@
  *
  * Postęp żyje tylko w tej przeglądarce — telefon i komputer nie widzą nawzajem
  * swojego. Plik jest jedyną drogą między urządzeniami i jedynym
- * zabezpieczeniem przed utratą telefonu. Ten sam przycisk wczytuje też
- * `progress.json` (i `activity.json`) z wersji okienkowej.
+ * zabezpieczeniem przed utratą telefonu. Ten sam przycisk wczytuje też pliki
+ * danych wersji okienkowej: `progress.json`, `grammar_progress.json`,
+ * `activity.json`, `texts_progress.json` i `user_texts.json`.
  */
 import { useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useStore } from '@/app/StoreContext'
@@ -20,9 +21,12 @@ const KIND_LABEL: Record<ImportPayload['kind'], string> = {
   'desktop-progress': 'progress.json z wersji okienkowej',
   'desktop-grammar': 'grammar_progress.json (postęp gramatyki) z wersji okienkowej',
   'desktop-activity': 'activity.json (dziennik aktywności) z wersji okienkowej',
+  'desktop-texts': 'texts_progress.json (wyniki czytanek) z wersji okienkowej',
+  'desktop-user-texts': 'user_texts.json (własne teksty do czytania) z wersji okienkowej',
 }
 
 const words = (n: number) => `${n} ${plural(n, 'słowo', 'słowa', 'słów')}`
+const textsCount = (n: number) => `${n} ${plural(n, 'tekst', 'teksty', 'tekstów')}`
 
 export function DataCard() {
   const store = useStore()
@@ -90,7 +94,11 @@ export function DataCard() {
         pending.payload.progress === null
           ? pending.payload.grammar
             ? `Postęp gramatyki wczytany: ${result.grammar} ${plural(result.grammar, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')}.`
-            : 'Dziennik aktywności wczytany.'
+            : pending.payload.userTexts
+              ? `Własne teksty wczytane. W „Czytaniu” masz ich teraz: ${result.userTexts}.`
+              : pending.payload.texts
+                ? `Wyniki czytanek wczytane. Teksty z wynikiem: ${result.textResults}.`
+                : 'Dziennik aktywności wczytany.'
           : strategy === 'replace'
             ? `Postęp zastąpiony: ${words(result.words)}.`
             : `Postęp scalony: doszło ${result.added}, zaktualizowano ${result.updated}, ` +
@@ -146,8 +154,9 @@ export function DataCard() {
       </div>
 
       <p className="text-sm text-faint">
-        „Wczytaj plik” przyjmuje kopię z tej aplikacji oraz <b>progress.json</b> z wersji
-        okienkowej. Ten plik leży w folderze:
+        „Wczytaj plik” przyjmuje kopię z tej aplikacji oraz pliki danych wersji okienkowej:{' '}
+        <b>progress.json</b>, a także grammar_progress.json, activity.json, texts_progress.json
+        i user_texts.json (każdy osobno). Leżą w folderze:
         <span className="block font-mono text-[13px]">%LOCALAPPDATA%\FiszkiEN\</span>
       </p>
 
@@ -179,6 +188,12 @@ export function DataCard() {
             ) : null}
             {pending.payload.activity ? (
               <div>Dziennik aktywności: {pending.payload.activity.size} dni.</div>
+            ) : null}
+            {pending.payload.texts && pending.payload.texts.size > 0 ? (
+              <div>Czytanki: wyniki dla {pending.payload.texts.size} tekstów.</div>
+            ) : null}
+            {pending.payload.userTexts && pending.payload.userTexts.length > 0 ? (
+              <div>Własne teksty do czytania: {textsCount(pending.payload.userTexts.length)}.</div>
             ) : null}
             <div className="mt-2 text-dim">
               <b>Scal</b> — dla każdego słowa zostaje nowszy stan; nic nie ginie.{' '}

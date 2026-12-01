@@ -25,6 +25,7 @@ import {
   sanitizeState,
   seedActivityFromProgress,
 } from './transfer'
+import type { ReadingText, TextsProgress } from './reading'
 import type { Activity } from './types'
 import { TODAY, iso, plain, prog, st } from '@/test/helpers'
 
@@ -219,6 +220,72 @@ describe('scalanie: nowszy stan wygrywa', () => {
   })
 })
 
+describe('czytanki w kopii i w plikach wersji okienkowej', () => {
+  const results: TextsProgress = new Map([
+    ['fleet_of_spy_drones', { done: 2, best: 80, gaps: 10, last: '2026-03-15' }],
+    ['user_1', { done: 1, best: 50, gaps: 6, last: '2026-03-16' }],
+  ])
+  const userTexts: ReadingText[] = [
+    { id: 'user_1', title: 'Mój tekst', level: 'B2', cat: 'own', source: 'user', credit: '', body: 'One two three.' },
+  ]
+
+  it('kopia zawiera wyniki tekstów i własne teksty, a import je odczytuje', () => {
+    const backup = buildBackup(prog(), new Map(), DEFAULT_SETTINGS, new Date('2026-03-16T10:00:00Z'), prog(), {
+      results,
+      userTexts,
+    })
+    expect(backup.texts_progress).toEqual(Object.fromEntries(results))
+    expect(backup.user_texts).toEqual(userTexts)
+    const payload = parseImportFile(JSON.stringify(backup))
+    expect(payload.kind).toBe('backup')
+    expect(Object.fromEntries(payload.texts ?? [])).toEqual(Object.fromEntries(results))
+    expect(payload.userTexts).toEqual(userTexts)
+  })
+
+  it('kopia sprzed czytanek: brak pól znaczy „nie ruszaj”, a nie „wyzeruj”', () => {
+    const old = { app: BACKUP_APP, format: 1, exported: '2026-03-01T00:00:00Z', progress: DESKTOP_PROGRESS, activity: {}, settings: {} }
+    const payload = parseImportFile(JSON.stringify(old))
+    expect(payload.texts).toBeNull()
+    expect(payload.userTexts).toBeNull()
+    expect(payload.progress?.size).toBe(3)
+  })
+
+  it('texts_progress.json z wersji okienkowej jest rozpoznawany po zawartości', () => {
+    const desktop = { fleet_of_spy_drones: { done: 3, best: 87, gaps: 8, last: '2026-03-12' }, user_2: { done: 1, best: 0, gaps: 5, last: '2026-03-10' } }
+    const payload = parseImportFile(JSON.stringify(desktop))
+    expect(payload.kind).toBe('desktop-texts')
+    expect(payload.progress).toBeNull()
+    expect(Object.fromEntries(payload.texts ?? [])).toEqual(desktop)
+  })
+
+  it('user_texts.json z wersji okienkowej to lista tekstów; śmieci odpadają', () => {
+    const desktop = [
+      { id: 'user_1', title: 'Artykuł', level: 'C1', cat: 'own', source: 'user', credit: '', body: 'Some body text.' },
+      { id: 'user_2', title: '', level: 'X9', source: 'gov.uk', credit: 'podszyte', body: 'Other body.' },
+      { id: 'user_3', title: 'bez treści', body: '   ' },
+      'napis',
+      { id: 'user_1', title: 'powtórzony identyfikator', body: 'Duplicate.' },
+    ]
+    const payload = parseImportFile(JSON.stringify(desktop))
+    expect(payload.kind).toBe('desktop-user-texts')
+    expect(payload.userTexts).toEqual([
+      { id: 'user_1', title: 'Artykuł', level: 'C1', cat: 'own', source: 'user', credit: '', body: 'Some body text.' },
+      // Źródło zawsze „user”, poziom spoza listy wraca do B1, pusty tytuł dostaje domyślny.
+      { id: 'user_2', title: 'Mój tekst', level: 'B1', cat: 'own', source: 'user', credit: '', body: 'Other body.' },
+    ])
+  })
+
+  it('lista, która nie jest listą tekstów, i pusty plik wyników dają czytelny błąd', () => {
+    expect(() => parseImportFile('[1, 2, 3]')).toThrow(ImportError)
+    expect(() => parseImportFile('[]')).toThrow(ImportError)
+    expect(() => parseImportFile(JSON.stringify({ t: { done: 0, best: 0, gaps: 0 } }))).toThrow(/czytanki/)
+  })
+
+  it('progress.json nadal jest postępem słówek, nie wynikami czytanek', () => {
+    expect(parseImportFile(JSON.stringify(DESKTOP_PROGRESS)).kind).toBe('desktop-progress')
+  })
+})
+
 describe('ustawienia', () => {
   it('pierwsze uruchomienie: domyślne jak w wersji okienkowej (etap I, tryb mieszany)', () => {
     expect(clampSettings(null, ['daily'])).toEqual(DEFAULT_SETTINGS)
@@ -230,7 +297,7 @@ describe('ustawienia', () => {
     const desktop = {
       mode: 'listening', category: 'nieistniejaca', direction: 'pl_en', num_options: 5,
       session_len: 25, level: 'B2', stage: 2, scale: 110, tts_voice: 'windows:Microsoft Zira Desktop',
-      tts_speed: 'fast', daily_goal: 30, new_per_day: 7, read_mode: 'gaps',
+      tts_speed: 'fast', daily_goal: 30, new_per_day: 7, read_mode: 'find',
     }
     // Przeglądarka bez syntezy mowy: „Odsłuch i wpisz” nie ma sensu → „Mieszane”.
     expect(clampSettings(desktop, ['daily', 'law'], { canListen: false })).toEqual({
@@ -245,7 +312,9 @@ describe('ustawienia', () => {
       tts_voice: 'windows:Microsoft Zira Desktop',
       tts_speed: 'fast',
       auto_speak: true,
+      read_mode: 'find',
     })
+    expect(clampSettings({ read_mode: 'cokolwiek' }, []).read_mode).toBe('gaps')
   })
 
   it('tryby z wersji okienkowej: odsłuch zostaje, gdy przeglądarka czyta; „Wszystko + gramatyka” zawsze', () => {

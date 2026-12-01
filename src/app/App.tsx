@@ -5,6 +5,11 @@ import {
   TopicScreen,
 } from '@/features/grammar/GrammarScreens'
 import { HomeScreen } from '@/features/home/HomeScreen'
+import {
+  PasteTextScreen,
+  ReadingListScreen,
+  ReadingTextScreen,
+} from '@/features/reading/ReadingScreens'
 import { SessionScreen } from '@/features/session/SessionScreen'
 import { SettingsScreen } from '@/features/settings/SettingsScreen'
 import { useStore } from './StoreContext'
@@ -50,6 +55,9 @@ export function App() {
       <Route path="/gramatyka" element={<GrammarListScreen />} />
       <Route path="/gramatyka/:topicId" element={<TopicScreen />} />
       <Route path="/gramatyka/:topicId/cwiczenia" element={<GrammarRunScreen />} />
+      <Route path="/czytanie" element={<ReadingListScreen />} />
+      <Route path="/czytanie/nowy" element={<PasteTextScreen />} />
+      <Route path="/czytanie/tekst/:textId" element={<ReadingTextScreen />} />
       <Route path="/ustawienia" element={<SettingsScreen />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

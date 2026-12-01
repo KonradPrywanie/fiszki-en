@@ -1,8 +1,9 @@
 # Fiszki EN — wersja przeglądarkowa (PWA)
 
 Nauka angielskiego A2–C1 na telefonie: plan dnia z powtórkami SM-2, karty nowych
-słów, fiszki, uzupełnianie luk, wpisywanie, odsłuch oraz gramatyka (36 tematów
-z objaśnieniami i ćwiczeniami). To przeglądarkowa wersja aplikacji
+słów, fiszki, uzupełnianie luk, wpisywanie, odsłuch, gramatyka (36 tematów
+z objaśnieniami i ćwiczeniami) oraz czytanie (68 tekstów z lukami ze słówek z bazy
+i własne, wklejone teksty). To przeglądarkowa wersja aplikacji
 okienkowej „Fiszki EN” (`C:\AI\Angielski`) — te same reguły nauki i ta sama baza
 5744 haseł, ale bez instalowania: działa w Safari / Chrome, da się dodać do ekranu
 głównego i używać bez sieci.
@@ -15,7 +16,7 @@ głównego i używać bez sieci.
 ```bash
 npm install
 npm run dev        # serwer deweloperski
-npm test           # 305 testów, w tym porównanie z core.py wersji okienkowej
+npm test           # 388 testów, w tym porównanie z core.py wersji okienkowej
 npm run build      # build produkcyjny do dist/
 npm run preview    # podgląd builda (z service workerem) na http://localhost:4173
 ```
@@ -33,29 +34,33 @@ Wygenerowanych plików nie edytuje się ręcznie.
 | `words.json` | 5744 hasła (ok. 295 kB po kompresji) | przy pierwszym wejściu; potem z cache, także offline |
 | `lexicon-grammar.json` | wyrazy z ćwiczeń gramatycznych — do odróżniania literówki od innego słowa | jak wyżej |
 | `grammar.json` | 36 tematów, 1296 ćwiczeń (ok. 75 kB po kompresji) | dopiero po wejściu w „Gramatykę” albo wybraniu trybu „Wszystko + gramatyka”; potem z cache, także offline |
-| `texts.json` | czytanki | dopiero gdy powstanie ich ekran (kolejny etap) |
+| `texts.json` | 68 tekstów do czytania (ok. 47 kB po kompresji) | dopiero po wejściu w „Czytanie”; potem z cache, także offline |
 | `meta.json` | liczniki i skróty plików źródłowych | tylko w testach |
 
 ## Układ kodu
 
 ```
 src/domain/     logika — port core.py; bez Reacta, Dexie, zegara i Math.random()
-src/db/         IndexedDB (Dexie): postęp, aktywność, ustawienia
+src/db/         IndexedDB (Dexie): postęp słówek i gramatyki, aktywność, ustawienia,
+                wyniki tekstów, własne teksty
 src/app/        magazyn stanu (store.ts) — spina logikę z zapisem; App, granica błędu
-src/features/   ekrany: home, session, grammar, settings
+src/features/   ekrany: home, session, grammar, reading, settings
 src/lib/        wymowa (Web Speech API), formatowanie napisów, pliki, skróty klawiaturowe
 scripts/        build_data.py (dane + wzorzec testów), build-icons.mjs (ikony)
 ```
 
 ## Dane użytkownika
 
-Postęp nauki jest zapisany wyłącznie w przeglądarce (IndexedDB) i nigdzie nie jest
-wysyłany. Między urządzeniami przenosi go plik: *Ustawienia → Dane*. Ten sam ekran
-wczytuje `progress.json` z wersji okienkowej.
+Postęp nauki i teksty wklejone w „Czytaniu” są zapisane wyłącznie w przeglądarce
+(IndexedDB) i nigdzie nie są wysyłane. Między urządzeniami przenosi je plik:
+*Ustawienia → Dane*. Ten sam ekran wczytuje pliki danych wersji okienkowej
+(`progress.json`, `grammar_progress.json`, `activity.json`, `texts_progress.json`,
+`user_texts.json`).
 
 ## Licencje danych
 
 - Baza słówek i ćwiczenia gramatyczne — własne, z wersji okienkowej.
 - Teksty do czytania (`texts.json`): **gov.uk** — *Contains public sector information
   licensed under the Open Government Licence v3.0*; **NASA** — domena publiczna.
-  Źródło i licencja każdego tekstu są w jego polach `source`, `credit` i `url`.
+  Źródło i licencja każdego tekstu są w jego polach `source`, `credit` i `url`;
+  aplikacja pokazuje je pod każdym tekstem.

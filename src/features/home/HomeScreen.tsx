@@ -40,6 +40,7 @@ export function HomeScreen() {
   useEffect(() => {
     if (store.session) store.endSession()
     if (store.grammarRun) store.endRun()
+    if (store.reading) store.endReading()
   }, [store])
 
   const data = useMemo(() => {
@@ -234,6 +235,23 @@ export function HomeScreen() {
                 <p className="mt-1 text-sm text-faint">
                   Przećwiczone zadania: {store.grammarProgress.size}
                 </p>
+              ) : null}
+            </div>
+            <span aria-hidden className="shrink-0 text-2xl text-faint">
+              ›
+            </span>
+          </Card>
+        </Link>
+
+        <Link to="/czytanie" className="block rounded-2xl active:opacity-80">
+          <Card className="flex items-center gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-ink">Czytanie</h2>
+              <p className="mt-1 text-sm text-dim">
+                Dłuższe teksty B2–C1 z lukami ze słówek z Twojej bazy; możesz też wkleić własny.
+              </p>
+              {store.textResults.size > 0 ? (
+                <p className="mt-1 text-sm text-faint">Przeczytane teksty: {store.textResults.size}</p>
               ) : null}
             </div>
             <span aria-hidden className="shrink-0 text-2xl text-faint">

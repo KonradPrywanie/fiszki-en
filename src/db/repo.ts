@@ -6,6 +6,14 @@
  * postępu i jeden wiersz aktywności. Nie ma zapisu „całego pliku”, więc
  * zamknięcie karty zaraz po odpowiedzi niczego nie gubi.
  */
+import {
+  sanitizeTextResult,
+  sanitizeUserText,
+  sortUserTexts,
+  type ReadingText,
+  type TextResult,
+  type TextsProgress,
+} from '@/domain/reading'
 import { sanitizeState } from '@/domain/transfer'
 import type { Activity, Progress, WordState } from '@/domain/types'
 import type { FiszkiDb, ProgressRow } from './db'
@@ -19,6 +27,10 @@ export interface StoredData {
   activity: Activity
   /** Zapisane ustawienia w surowej postaci (`null` — pierwsze uruchomienie). */
   settings: unknown
+  /** Wyniki tekstów do czytania. */
+  textResults: TextsProgress
+  /** Teksty wklejone przez użytkownika, w kolejności dodania. */
+  userTexts: ReadingText[]
 }
 
 function toRow(id: string, state: WordState): ProgressRow {
@@ -38,12 +50,22 @@ function toProgress(rows: readonly ProgressRow[]): Progress {
 }
 
 export async function loadAll(db: FiszkiDb): Promise<StoredData> {
-  const [rows, grammarRows, days, settings] = await Promise.all([
+  const [rows, grammarRows, days, settings, resultRows, textRows] = await Promise.all([
     db.progress.toArray(),
     db.grammar.toArray(),
     db.activity.toArray(),
     db.kv.get(SETTINGS_KEY),
+    db.textResults.toArray(),
+    db.userTexts.toArray(),
   ])
+  const textResults: TextsProgress = new Map()
+  for (const { id, ...rest } of resultRows) {
+    const result = sanitizeTextResult(rest)
+    if (result) textResults.set(id, result)
+  }
+  const userTexts = textRows
+    .map((row) => sanitizeUserText(row))
+    .filter((text): text is ReadingText => text !== null)
   const activity: Activity = new Map()
   for (const day of days) {
     if (typeof day.count === 'number' && day.count > 0) activity.set(day.date, day.count)
@@ -53,6 +75,8 @@ export async function loadAll(db: FiszkiDb): Promise<StoredData> {
     grammar: toProgress(grammarRows),
     activity,
     settings: settings?.value ?? null,
+    textResults,
+    userTexts: sortUserTexts(userTexts),
   }
 }
 
@@ -75,6 +99,23 @@ export async function saveGrammarState(
   await db.grammar.put(toRow(exerciseId, state))
 }
 
+/** Zapisuje wynik jednego tekstu do czytania. */
+export async function saveTextResult(db: FiszkiDb, textId: string, result: TextResult): Promise<void> {
+  await db.textResults.put({ ...result, id: textId })
+}
+
+export async function saveUserText(db: FiszkiDb, text: ReadingText): Promise<void> {
+  await db.userTexts.put({ ...text })
+}
+
+/** Usuwa własny tekst razem z jego wynikiem — inaczej odziedziczyłby go kolejny. */
+export async function deleteUserText(db: FiszkiDb, textId: string): Promise<void> {
+  await db.transaction('rw', db.userTexts, db.textResults, async () => {
+    await db.userTexts.delete(textId)
+    await db.textResults.delete(textId)
+  })
+}
+
 export async function saveActivityDay(db: FiszkiDb, date: string, count: number): Promise<void> {
   await db.activity.put({ date, count })
 }
@@ -86,13 +127,21 @@ export async function saveSettings(db: FiszkiDb, settings: object): Promise<void
 /**
  * Podmienia postęp i aktywność (import pliku) w jednej transakcji: albo
  * wchodzi wszystko, albo nic — przerwany import nie zostawia połowy.
- * Postęp gramatyki i ustawienia są podmieniane tylko wtedy, gdy zostały podane.
+ * Postęp gramatyki, czytanki i ustawienia są podmieniane tylko wtedy, gdy
+ * zostały podane.
  */
 export async function replaceAll(
   db: FiszkiDb,
-  data: { progress: Progress; activity: Activity; grammar?: Progress; settings?: object },
+  data: {
+    progress: Progress
+    activity: Activity
+    grammar?: Progress
+    settings?: object
+    reading?: { results: TextsProgress; userTexts: readonly ReadingText[] }
+  },
 ): Promise<void> {
-  await db.transaction('rw', db.progress, db.grammar, db.activity, db.kv, async () => {
+  const tables = [db.progress, db.grammar, db.activity, db.kv, db.textResults, db.userTexts]
+  await db.transaction('rw', tables, async () => {
     await db.progress.clear()
     await db.progress.bulkPut([...data.progress].map(([wid, state]) => toRow(wid, state)))
     if (data.grammar) {
@@ -102,5 +151,13 @@ export async function replaceAll(
     await db.activity.clear()
     await db.activity.bulkPut([...data.activity].map(([date, count]) => ({ date, count })))
     if (data.settings) await db.kv.put({ key: SETTINGS_KEY, value: { ...data.settings } })
+    if (data.reading) {
+      await db.textResults.clear()
+      await db.textResults.bulkPut(
+        [...data.reading.results].map(([id, result]) => ({ ...result, id })),
+      )
+      await db.userTexts.clear()
+      await db.userTexts.bulkPut(data.reading.userTexts.map((text) => ({ ...text })))
+    }
   })
 }

@@ -26,6 +26,10 @@
  *    System wybiera wtedy swój domyślny angielski głos. Wybór „pierwszego
  *    angielskiego z listy” trafiał na urządzeniach Apple w głosy-zabawki
  *    (lista zaczyna się od „Albert”, „Bad News”, „Bahh”…).
+ *
+ * Długie teksty (czytanki) idą zdanie po zdaniu — `speakText`: Chrome urywa
+ * pojedynczy odczyt głosem sieciowym po kilkunastu sekundach, a kolejka krótkich
+ * odczytów tego problemu nie ma.
  */
 import type { SpeechSpeed } from '@/domain/settings'
 
@@ -113,9 +117,10 @@ export function onVoicesChanged(callback: () => void): () => void {
   return () => synth.removeEventListener?.('voiceschanged', callback)
 }
 
-// Bieżący odczyt trzymamy w zmiennej: Chrome potrafi „posprzątać” obiekt
-// odczytu, do którego nikt nie ma odwołania, i przestają przychodzić zdarzenia.
-let current: SpeechSynthesisUtterance | null = null
+// Bieżący odczyt (albo kolejkę zdań długiego tekstu) trzymamy w zmiennej:
+// Chrome potrafi „posprzątać” obiekt odczytu, do którego nikt nie ma
+// odwołania, i przestają przychodzić zdarzenia.
+let current: readonly SpeechSynthesisUtterance[] | null = null
 let waiting: ReturnType<typeof setTimeout> | undefined
 
 function clearWaiting(): void {
@@ -125,19 +130,20 @@ function clearWaiting(): void {
   }
 }
 
-function startNow(utterance: SpeechSynthesisUtterance): void {
+function startNow(utterances: readonly SpeechSynthesisUtterance[]): void {
   const synth = window.speechSynthesis
   if (synth.paused) synth.resume() // Chrome bywa „zapauzowany” po długim odczycie
-  synth.speak(utterance)
+  // Kolejka przeglądarki: zdania idą jedno po drugim, a `cancel()` czyści wszystkie.
+  for (const utterance of utterances) synth.speak(utterance)
 }
 
 /** Zleca odczyt; jeśli coś właśnie mówi, najpierw to przerywa (patrz punkt 1 u góry). */
-function enqueue(utterance: SpeechSynthesisUtterance): void {
+function enqueue(utterances: readonly SpeechSynthesisUtterance[]): void {
   const synth = window.speechSynthesis
   clearWaiting()
-  current = utterance
+  current = utterances
   if (!synth.speaking && !synth.pending) {
-    startNow(utterance)
+    startNow(utterances)
     return
   }
   // Nowy tekst przerywa poprzedni — szybkie przewijanie fiszek nie zalega kolejką.
@@ -145,13 +151,13 @@ function enqueue(utterance: SpeechSynthesisUtterance): void {
   const deadline = Date.now() + RESTART_MAX_MS
   const retry = () => {
     waiting = undefined
-    if (current !== utterance) return // w międzyczasie zlecono coś nowszego
+    if (current !== utterances) return // w międzyczasie zlecono coś nowszego
     if ((synth.speaking || synth.pending) && Date.now() < deadline) {
       waiting = setTimeout(retry, RESTART_POLL_MS)
       return
     }
     try {
-      startNow(utterance)
+      startNow(utterances)
     } catch {
       // Wymowa jest dodatkiem: jej błąd nie może przerwać nauki.
     }
@@ -159,27 +165,38 @@ function enqueue(utterance: SpeechSynthesisUtterance): void {
   waiting = setTimeout(retry, RESTART_MIN_MS)
 }
 
-function say(text: string, voiceId: string, rate: number): SpeechSynthesisUtterance | null {
+function sayAll(
+  parts: readonly string[],
+  voiceId: string,
+  rate: number,
+): SpeechSynthesisUtterance[] | null {
   if (!speechAvailable()) return null
-  const clean = text.split(/\s+/).filter(Boolean).join(' ')
-  if (!clean) return null
+  const clean = parts.map((part) => part.split(/\s+/).filter(Boolean).join(' ')).filter(Boolean)
+  if (clean.length === 0) return null
   try {
-    const utterance = new SpeechSynthesisUtterance(clean)
     // Głos wskazujemy tylko wtedy, gdy użytkownik go wybrał i nadal istnieje
     // na tym urządzeniu (ustawienia mogły przyjść z kopii z innego sprzętu).
     const voice = voiceId ? englishVoices().find((v) => v.voiceURI === voiceId) : undefined
-    if (voice) {
-      utterance.voice = voice
-      utterance.lang = langOf(voice)
-    } else {
-      utterance.lang = 'en-US'
-    }
-    utterance.rate = rate
-    enqueue(utterance)
-    return utterance
+    const utterances = clean.map((part) => {
+      const utterance = new SpeechSynthesisUtterance(part)
+      if (voice) {
+        utterance.voice = voice
+        utterance.lang = langOf(voice)
+      } else {
+        utterance.lang = 'en-US'
+      }
+      utterance.rate = rate
+      return utterance
+    })
+    enqueue(utterances)
+    return utterances
   } catch {
     return null
   }
+}
+
+function say(text: string, voiceId: string, rate: number): SpeechSynthesisUtterance | null {
+  return sayAll([text], voiceId, rate)?.[0] ?? null
 }
 
 export interface SpeechPrefs {
@@ -198,6 +215,74 @@ export function speak(text: string, prefs: SpeechPrefs): SpeechSynthesisUtteranc
 /** Czyta tekst wyraźnie wolniej (do wychwycenia wymowy). */
 export function speakSlow(text: string, prefs: SpeechPrefs): SpeechSynthesisUtterance | null {
   return say(text, prefs.tts_voice, SLOW_RATE)
+}
+
+/** Zdania dłuższe niż tyle znaków są jeszcze dzielone na przecinkach. */
+const MAX_CHUNK = 260
+
+/**
+ * Dzieli długi tekst na zdania do przeczytania po kolei. Bez „spojrzenia
+ * wstecz” w wyrażeniu regularnym — starsze Safari na iOS go nie zna.
+ */
+export function splitForSpeech(text: string): string[] {
+  const sentences = text.match(/[^.!?\n]+(?:[.!?]+["'”’)\]]*)?/g) ?? []
+  const out: string[] = []
+  for (const raw of sentences) {
+    const sentence = raw.trim()
+    if (!sentence) continue
+    if (sentence.length <= MAX_CHUNK) {
+      out.push(sentence)
+      continue
+    }
+    // Bardzo długie zdanie: sklejamy kawałki między przecinkami do limitu.
+    // Podział zachowuje separatory (kawałek, „, ”, kawałek…), więc przecinek
+    // zostaje przy tym, co stoi przed nim.
+    let chunk = ''
+    for (const piece of sentence.split(/([,;:]\s+)/)) {
+      const isSeparator = /^[,;:]\s+$/.test(piece)
+      if (!isSeparator && chunk.trim() && (chunk + piece).length > MAX_CHUNK) {
+        out.push(chunk.trim())
+        chunk = ''
+      }
+      chunk += piece
+    }
+    if (chunk.trim()) out.push(chunk.trim())
+  }
+  return out
+}
+
+/**
+ * Czyta na głos długi tekst (czytankę), zdanie po zdaniu. `onEnd` jest wołane
+ * raz, gdy skończy się ostatnie zdanie — także wtedy, gdy odczyt został
+ * przerwany. Zwraca `false`, gdy nie ma czego albo czym czytać.
+ */
+export function speakText(
+  text: string,
+  prefs: SpeechPrefs,
+  options: { slow?: boolean; onEnd?: () => void } = {},
+): boolean {
+  const rate = options.slow ? SLOW_RATE : (RATES[prefs.tts_speed] ?? RATES.normal)
+  const utterances = sayAll(splitForSpeech(text), prefs.tts_voice, rate)
+  if (!utterances) return false
+  const last = utterances[utterances.length - 1]
+  if (last && options.onEnd) {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      options.onEnd?.()
+    }
+    last.addEventListener('end', finish)
+    last.addEventListener('error', finish)
+  }
+  return true
+}
+
+/** Czy coś jest właśnie czytane albo czeka w kolejce. */
+export function isSpeaking(): boolean {
+  if (!speechAvailable()) return false
+  const synth = window.speechSynthesis
+  return synth.speaking || synth.pending || waiting !== undefined
 }
 
 export function stopSpeaking(): void {

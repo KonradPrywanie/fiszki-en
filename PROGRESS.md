@@ -11,6 +11,9 @@ i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
 gramatyka” oraz moduł „Gramatyka” (wypchnięte 2026-12-01; te trzy na iPhonie
 jeszcze niesprawdzone).
 
+**Moduł „Czytanie” — zrobiony 2026-12-01, commit lokalny.** Na Renderze pojawi
+się dopiero po `git push` (każdy push to wdrożenie — wypychamy na polecenie Konrada).
+
 ## Zasady projektu
 
 - **Źródłem prawdy jest wersja okienkowa.** Reguły nauki — `core.py`, zachowanie —
@@ -30,27 +33,30 @@ jeszcze niesprawdzone).
 
 | Obszar | Stan |
 |---|---|
-| Logika z `core.py` w `src/domain/` | SM-2 z czterema ocenami, plan dnia, „już to znam”, sprawdzanie wpisanych odpowiedzi (słownik znanych form, synonimy), budowa luk, etapy i kategorie, liczniki, dziennik aktywności; **gramatyka**: `check_exercise`, `_grammar_match` (z portem `difflib`), `grammar_session`, `topic_stats`, trudność ćwiczeń |
+| Logika z `core.py` w `src/domain/` | SM-2 z czterema ocenami, plan dnia, „już to znam”, sprawdzanie wpisanych odpowiedzi (słownik znanych form, synonimy), budowa luk, etapy i kategorie, liczniki, dziennik aktywności; **gramatyka**: `check_exercise`, `_grammar_match` (z portem `difflib`), `grammar_session`, `topic_stats`, trudność ćwiczeń; **czytanki** (`reading.ts`): `find_gap_candidates` z dopasowaniem form odmienionych według części mowy, `_pick_spread`, `build_text_exercise`, `build_find_exercise`, `inflect_like`, `check_find`, wyniki tekstów, `next_user_text_id` |
 | Silnik sesji (`src/domain/session.ts`) | przepływy z `app.py`: karta „Nowe słowo”, powrót po 3 zadaniach, „już to znam” + cofnięcie, błąd wraca na koniec, sesja dowolna / powtórka / trudne słowa, przeplatanie zadań gramatycznych (co trzecia pozycja) |
 | Tryby zadań | wszystkie sześć z wersji okienkowej: Fiszki, Uzupełnianie luk, Wpisywanie, **Odsłuch i wpisz**, Mieszane, **Wszystko + gramatyka** |
 | Moduł „Gramatyka” | lista 36 tematów w 7 grupach (poziom, pasek opanowania, trafność, zaległe), karta tematu („Kiedy używamy”, „Budowa” z odsłuchem przykładów, „Uważaj na to”, rozkład trudności), „Ćwicz” i „Powtórka tematu”, podsumowanie z listą „Do przemyślenia” i „Przećwicz błędy” |
+| Moduł „Czytanie” | lista 68 tekstów w grupach (gov.uk, NASA, własne) z poziomem, liczbą słów i najlepszym wynikiem; wybór rodzaju ćwiczenia; **tekst z lukami** wpisywanymi wprost w tekście (podpowiedź „?” przy luce, ukryty bank słów, wynik przy każdej luce); **„znajdź słowa w tekście”** (osiem polskich znaczeń); czytanie tekstu na głos zdanie po zdaniu; **wklejanie własnego tekstu** (zostaje w przeglądarce) i usuwanie; atrybucja źródła pod każdym tekstem. Każda luka zalicza się do powtórek swojego słowa i do dziennika aktywności |
 | Ekrany | menu z paskiem „Ucz się: N powtórek + M nowych słów”, karta nowego słowa, fiszka z czterema ocenami i interwałem na przycisku, luka, wpisywanie i odsłuch („Trudne”/„Łatwe” po poprawnej), zadanie gramatyczne (wybierz formę / wpisz formę / popraw błąd, z pełnym zdaniem i wyjaśnieniem po odpowiedzi), podsumowanie z „Dalej z planem” i „Przećwicz błędy”, ustawienia |
-| Postęp | IndexedDB (Dexie, wersja 2), pola jak w `progress.json`; osobna tabela na postęp gramatyki (jak `grammar_progress.json`); zapis po każdej odpowiedzi |
-| Przenoszenie | kopia do pliku JSON i wczytanie (scal / zastąp), razem z postępem gramatyki; import `progress.json`, `grammar_progress.json` i `activity.json` z wersji okienkowej |
-| Wymowa | `speechSynthesis`, wybór angielskiego głosu, tempo, „wolniej”, automatyczne czytanie do wyłączenia; bez głosu aplikacja działa i chowa przyciski |
+| Postęp | IndexedDB (Dexie, wersja 3), pola jak w `progress.json`; osobne tabele na postęp gramatyki (jak `grammar_progress.json`), wyniki tekstów (jak `texts_progress.json`) i własne teksty (jak `user_texts.json`); zapis po każdej odpowiedzi |
+| Przenoszenie | kopia do pliku JSON i wczytanie (scal / zastąp), razem z postępem gramatyki, wynikami czytanek i własnymi tekstami; import `progress.json`, `grammar_progress.json`, `activity.json`, `texts_progress.json` i `user_texts.json` z wersji okienkowej (plik rozpoznawany po zawartości) |
+| Wymowa | `speechSynthesis`, wybór angielskiego głosu, tempo, „wolniej”, automatyczne czytanie do wyłączenia; długie teksty czytane zdanie po zdaniu, z „Zatrzymaj”; bez głosu aplikacja działa i chowa przyciski |
 | PWA | manifest, ikony (z ikony wersji okienkowej), service worker z trybem offline, `render.yaml`, `DEPLOY.md` |
 
-### Testy — `npm test` (305 testów, ok. 6 s)
+### Testy — `npm test` (388 testów, ok. 7 s)
 
-- **152 testy przeniesione z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
+- **180 testów przeniesionych z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
   (`describe('TestSM2')` → `it('test_progresja_interwalow')`): TestNormalizacja (4),
   TestSprawdzanieOdpowiedzi (8), TestStanSlowa (4), TestTerminy (7), TestSM2 (10),
   TestOceny (13), TestBudowaLuki (6), TestAktywnosc (5), TestKalendarzAktywnosci (8),
   TestAgregaty (6), TestBazaSlowek (10), TestEtapy (6), TestGrupowanieKategorii (3),
   TestLiterowkaCzyInneSlowo (8), TestSynonimy (3), TestPlanDnia (19),
   TestGramatykaLogika (6), TestTrudnoscCwiczen (5), TestBazaGramatyki (8),
-  TestGramatykaBezPoblazania (12) oraz `test_word_id…` z TestIdentyfikatoryIZapis.
-  Testy baz biegną na całych 5744 hasłach i 1296 ćwiczeniach.
+  TestGramatykaBezPoblazania (12), TestCzytanie (13), TestCwiczenieOdwrotne (3),
+  TestBazaTekstow (4), TestCzytanieCzescMowy (4), TestIdentyfikatorWlasnegoTekstu (4)
+  oraz `test_word_id…` z TestIdentyfikatoryIZapis.
+  Testy baz biegną na całych 5744 hasłach, 1296 ćwiczeniach i 68 tekstach.
 - **Porównanie z prawdziwym `core.py`** (`src/domain/golden.test.ts`): skrypt danych
   uruchamia `core.py` i zapisuje jego wyniki; TypeScript musi dać to samo —
   8580 stanów SM-2, 150 łańcuchów po 40 ocen, 9232 przypadki `check_typed`,
@@ -58,18 +64,24 @@ jeszcze niesprawdzone).
   zdanie z luką dla każdego hasła, 726 operacji „trzech tygodni nauki” ze stanem
   porównanym co do pola, plan dnia, statystyki, kalendarz aktywności, a dla
   gramatyki 6155 odpowiedzi na wszystkie 1296 ćwiczeń (wzorzec, warianty, zdanie
-  z błędem, literówki) oraz statystyki tematów.
+  z błędem, literówki) oraz statystyki tematów. **Czytanki:** dla każdego z 68
+  tekstów te same słowa znalezione w tych samych miejscach (cała baza, etap I,
+  filtr poziomu), te same luki wybrane bez postępu, z postępem i na całej bazie,
+  te same słowa w „znajdź słowa”, `inflect_like` na siatce przypadków brzegowych
+  i 500 formach z tekstów, wyniki tekstów, identyfikatory własnych tekstów.
+  Dystraktorów luk wzorzec nie porównuje — są losowane.
 - **Własne**: silnik sesji z przeplataniem gramatyki (29), import/kopia/ustawienia
-  (26), magazyn stanu z IndexedDB — w tym odświeżenie strony w środku sesji, oba
-  nowe tryby, sesja z tematu gramatycznego i aktualizacja bazy z wersji 1 do 2
-  (27), lista tematów i sesja z tematu (6), wymowa na atrapie syntezatora, która
-  zachowuje się jak iPhone (20).
+  razem z czytankami (32), magazyn stanu z IndexedDB — w tym odświeżenie strony
+  w środku sesji, oba nowe tryby, sesja z tematu gramatycznego, moduł „Czytanie”
+  i aktualizacje bazy 1 → 2 → 3 (36), lista tematów i sesja z tematu (6), pomocnicy
+  czytanek: wybór luk, wklejanie tekstu, scalanie przy imporcie (24), wymowa na
+  atrapie syntezatora, która zachowuje się jak iPhone, razem z czytaniem długiego
+  tekstu (27).
 
-**Nieprzeniesione** (dotyczą kolejnych etapów albo plików na dysku): TestCzytanie,
-TestCwiczenieOdwrotne, TestBazaTekstow, TestCzytanieCzescMowy,
-TestIdentyfikatorWlasnegoTekstu (czytanki); TestWymowaBezpieczenstwo (PowerShell —
-nie dotyczy); TestOchronaPlikowDanych i reszta TestIdentyfikatoryIZapis (pliki —
-odpowiednikiem są testy importu w `transfer.test.ts` i zapisu w `store.test.ts`).
+**Nieprzeniesione** (nie mają odpowiednika w przeglądarce): TestWymowaBezpieczenstwo
+(PowerShell); TestOchronaPlikowDanych i reszta TestIdentyfikatoryIZapis (pliki na
+dysku — odpowiednikiem są testy importu w `transfer.test.ts` i zapisu w
+`store.test.ts`).
 
 ### Sprawdzone ręcznie 2026-12-01
 
@@ -141,6 +153,32 @@ klawiatura ekranowa przy „popraw błąd”).
 
 **Niesprawdzone:** moduł na iPhonie.
 
+### Sprawdzone ręcznie 2026-12-01 — moduł „Czytanie”
+
+Edge bez okna, rozmiar telefonu wymuszony (375×812), build produkcyjny z service
+workerem; 18 zrzutów ekranu, żaden element nie wychodzi poza ekran, konsola czysta:
+
+- `texts.json` nie jest pobierany przy starcie, dopiero po wejściu w „Czytanie”;
+  lista: gov.uk 60 tekstów, NASA 8;
+- **luki:** tekst „Fleet of spy drones…” dostaje 11 luk; podpowiedź przy luce
+  i bank słów; jedna luka źle, jedna pusta, dziewięć dobrze (ostatnia WIELKIMI
+  literami) → pierwsze „Sprawdź” ostrzega o pustej luce, „Sprawdź mimo to” daje
+  „9 / 11 poprawnych (81%)”, pola zielone i czerwone z poprawną odpowiedzią obok;
+  na liście „przeczytany 1×, najlepszy wynik 81%”;
+- **znajdź słowa:** osiem znaczeń, „0 / 8 znalezionych (0%)”, „Jeszcze raz” daje
+  czyste pola;
+- **własny tekst:** za krótki → komunikat; poprawny → zapis, od razu ćwiczenie
+  (5 luk), grupa „Twoje wklejone teksty” na górze listy; usunięcie z potwierdzeniem;
+- **bez sieci** (serwer wyłączony, strona odświeżona): lista 68 tekstów i własny
+  tekst z pamięci, wynik zachowany, własny tekst da się otworzyć;
+- menu: „Dziś: 19 odpowiedzi” (11 luk + 8 słów), karta „Czytanie” z licznikiem;
+- **czytanie na głos:** 14 zdań w kolejce syntezatora (najdłuższe 236 znaków),
+  „Zatrzymaj czytanie” ucisza, „Wolniej” czyta w tempie 0,55, wyjście z tekstu ucisza.
+
+**Niesprawdzone:** moduł na iPhonie — przede wszystkim pola wpisywane w środku
+tekstu z klawiaturą ekranową (przejście „dalej” między lukami, przewijanie do pola)
+oraz czytanie całego tekstu na głos (kolejka kilkunastu zdań na iOS).
+
 ### Zgłoszenie po wdrożeniu: na iPhonie cisza po naciśnięciu „Wymowa” (2026-12-01)
 
 **Stan: poprawka wdrożona i POTWIERDZONA przez Konrada na iPhonie (2026-12-01).**
@@ -184,6 +222,17 @@ klawiatura ekranowa przy „popraw błąd”).
 | na liście tematów cały wiersz otwiera temat (bez przycisku „Otwórz”) | większy cel dotyku; informacje te same: poziom, pasek, opanowane, trafność, zaległe |
 | tytuł tematu w treści karty, w pasku napis „Temat” | długie tytuły byłyby w pasku ucinane |
 | wejście do gramatyki z karty w menu, nie z paska akcji | pasek na dole zostaje dla sesji słówek; na wąskim ekranie nie mieści siedmiu przycisków |
+| teksty do czytania pobierane dopiero po wejściu w „Czytanie” | 47 kB po kompresji, których pierwsze wejście nie potrzebuje; potem działają offline. Własne teksty są w przeglądarce od razu |
+| po otwarciu tekstu żadne pole nie dostaje fokusu | okienkowa ustawia kursor w pierwszej luce; na telefonie klawiatura zasłoniłaby tekst, który najpierw trzeba przeczytać |
+| Enter w luce przechodzi do następnej luki | okienkowa: Enter sprawdza, Tab przechodzi dalej; klawiatura telefonu nie ma Tab, a przypadkowe sprawdzenie zapisałoby błędy we wszystkich pustych lukach. Enter poza polem nadal sprawdza |
+| „Sprawdź” przy pustych polach wymaga drugiego dotknięcia („Sprawdź mimo to”) | pusta luka liczy się jako błąd i wraca do powtórek — tak samo jak w okienkowej, ale tam trudniej o przypadkowe kliknięcie |
+| wynik tekstu i przyciski w przypiętym dole ekranu | tekst jest długi; wynik ma być widoczny bez przewijania |
+| podpowiedź luki do 40 znaków, znaczenia w „znajdź słowa” w całości | okienkowa ucina do 34 i 40 znaków, bo ma kolumny o stałej szerokości |
+| czytanie tekstu zdanie po zdaniu, z przyciskiem „Zatrzymaj czytanie” | Chrome urywa jeden długi odczyt głosem sieciowym po kilkunastu sekundach; dwuminutowy tekst trzeba też móc przerwać |
+| pod tekstem, obok atrybucji, odnośnik „tekst źródłowy” | pole `url` jest w danych; okienkowa pokazuje samą atrybucję |
+| nagłówek grupy „Teksty popularnonaukowe NASA (domena publiczna)” | okienkowa pokazuje surowy klucz `nasa` (patrz spostrzeżenia niżej) |
+| usunięcie własnego tekstu potwierdza się w wierszu listy | zamiast okienka dialogowego |
+| import „Scal” rozpoznaje własne teksty po treści | numeracja `user_N` jest osobna na każdym urządzeniu; ten sam numer może znaczyć inny tekst — wtedy tekst z pliku dostaje nowy numer razem ze swoim wynikiem |
 | brak: cel dzienny, rozmiar interfejsu | kolejne etapy |
 
 ## Spostrzeżenia o wersji okienkowej (przeniesione wiernie, do decyzji)
@@ -197,6 +246,19 @@ jak wersja okienkowa — zmiana powinna zacząć się tam:
 2. **Pełne zdanie po zadaniu „wpisz formę” zawiera podpowiedź z nawiasu** —
    „The email will be sent (send) tomorrow.” — i tak jest też czytane na głos.
 
+Dwie kolejne z czytanek (pierwsza tu poprawiona, druga przeniesiona wiernie):
+
+3. **Grupa tekstów NASA ma w wersji okienkowej nagłówek `nasa`** — słownik `names`
+   w `show_reading` zna tylko `gov.uk`, `own` i `user`. Tu grupa ma polski nagłówek.
+4. **Wklejony tekst traci podział na akapity** — `_save_pasted` skleja całość
+   w jeden akapit (`" ".join(text.split())`). Przeglądarka robi to samo, żeby luki
+   wypadały w tych samych miejscach; na telefonie długi tekst bez akapitów czyta
+   się gorzej, więc warto to kiedyś zmienić w obu wersjach.
+5. **Forma z tekstu trafia do hasła o tej samej pisowni, nie o tym znaczeniu** —
+   „intelligence gathering” daje lukę z podpowiedzią „spotkanie towarzyskie”
+   (hasło `gathering`). To ograniczenie silnika (dopasowanie po formie i części
+   mowy, bez rozumienia zdania), wspólne dla obu wersji.
+
 ## Kolejne kroki (poza etapem 1)
 
 Kolejność według przydatności na telefonie. Każdy krok: najpierw logika z testami
@@ -207,10 +269,8 @@ przeniesionymi z `test_core.py`, potem ekran.
    2026-12-01 (logika gramatyki, zadania w sesji, postęp, kopia).
 3. ~~Moduł „Gramatyka”~~ — zrobione i wypchnięte 2026-12-01 (lista tematów, karta
    tematu, sesja z tematu, podsumowanie).
-4. **Czytanki** — `find_gap_candidates`, `build_text_exercise`,
-   `build_find_exercise`, `inflect_like`; ekran z lukami w tekście i „znajdź słowa”.
-   **Atrybucja z pola `credit` musi być widoczna przy każdym tekście gov.uk (OGL v3).**
-   Wklejanie własnych tekstów (zostają na urządzeniu).
+4. ~~Czytanki~~ — zrobione 2026-12-01, commit lokalny (silnik luk, „znajdź słowa”,
+   własne teksty, wyniki, kopia i import; atrybucja z pola `credit` pod każdym tekstem).
 5. **Statystyki z kalendarzem** — siatka 12 tygodni, cel dzienny, wykres 30 dni,
    lista trudnych słów, postęp w kategoriach. Logika (`activity.ts`, `stats.ts`)
    jest już przeniesiona i przetestowana; aktywność zapisuje się od pierwszego dnia.

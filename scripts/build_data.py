@@ -466,7 +466,136 @@ def golden_activity(core, clock):
     }
 
 
-def build_golden(core, words_raw, grammar_raw):
+def reading_state(core, index):
+    """Stan slowa do wzorca czytanek, wyliczany z numeru hasla w bazie.
+
+    Ta sama regula jest w `golden.test.ts` - dzieki temu postepu nie trzeba
+    zapisywac we wzorcu. Piec przypadkow pokrywa wszystkie kombinacje
+    "opanowane" x "do powtorki", od ktorych zalezy wybor luk.
+    """
+    k = (index * 7919) % 10
+    if k < 3:
+        return None                                   # slowo nowe
+    ivl, due = ((30, 12), (30, 12), (4, -1), (4, -1), (25, 0), (6, 3), (6, 3))[k - 3]
+    st = core.new_state()
+    st.update(ivl=ivl, rep=2, correct=2,
+              last=(GOLDEN_TODAY - datetime.timedelta(days=1)).isoformat(),
+              due=(GOLDEN_TODAY + datetime.timedelta(days=due)).isoformat())
+    return st
+
+
+def golden_reading(core, clock, words, texts):
+    """Czytanki: slowa znalezione w kazdym tekscie, wybor luk, formy dystraktorow.
+
+    Dystraktorow nie porownujemy (sa losowane) - tylko to, co wynika z samego
+    tekstu, bazy i postepu: ktore slowa zostaly znalezione i ktore wybrane.
+    """
+    clock.set(0)
+    rnd = random.Random(SEED + 7)
+    stage1 = [w for w in words if core.word_stage(w) == core.STAGE1]
+    progress = {}
+    for i, w in enumerate(words):
+        st = reading_state(core, i)
+        if st is not None:
+            progress[w["id"]] = st
+
+    def cand_sha(cands):
+        return sha256_text("\n".join("{}\t{}\t{}\t{}".format(
+            g["start"], g["end"], g["text"], g["word"]["id"]) for g in cands))
+
+    def gap_rows(ex):
+        """[pozycja w tekscie, forma z tekstu, id hasla] dla kazdej luki."""
+        rows, pos = [], 0
+        for kind, value in ex["parts"]:
+            if kind == "text":
+                pos += len(value)
+            else:
+                g = ex["gaps"][value]
+                rows.append([pos, g["answer"], g["word"]["id"]])
+                pos += len(g["answer"])
+        return rows
+
+    rows = []
+    inflected = []
+    for t in texts:
+        body = t["body"]
+        cands = core.find_gap_candidates(body, words)
+        cands1 = core.find_gap_candidates(body, stage1)
+        # Liczba luk: regula z app.py (start_text) - jedna na 25 slow, 5-12.
+        max_gaps = min(12, max(5, len(body.split()) // 25))
+        rows.append({
+            "id": t["id"],
+            "words": len(body.split()),
+            "max_gaps": max_gaps,
+            "cands": len(cands), "cands_sha": cand_sha(cands),
+            "cands1": len(cands1), "cands1_sha": cand_sha(cands1),
+            "cands_b2": len(core.find_gap_candidates(body, words, None, "B2")),
+            "gaps_none": gap_rows(core.build_text_exercise(t, stage1, None, max_gaps=max_gaps)),
+            "gaps_prog": gap_rows(core.build_text_exercise(t, stage1, progress,
+                                                           max_gaps=max_gaps)),
+            "gaps_all8": gap_rows(core.build_text_exercise(t, words, {}, max_gaps=8)),
+            "find_prog": [[x["pl"], x["answer"], x["word"]["id"]] for x in
+                          core.build_find_exercise(t, stage1, progress, count=8)["targets"]],
+        })
+        inflected += [(g["word"]["en"], g["text"]) for g in cands
+                      if g["text"].lower() != g["word"]["en"].lower()]
+
+    # inflect_like: siatka przypadkow brzegowych + formy odmienione z tekstow.
+    distractors = ["carry", "play", "box", "watch", "wish", "buzz", "go", "make", "agree",
+                   "see", "Tidy", "y", "a", "class", "die", "stay", "study", "PLAN", "free"]
+    grid = []
+    for b in ["study", "play", "announce", "plan", "stop", "cost", "go", "watch", "agree",
+              "tie", "be", "ox", "Carry"]:
+        answers = [b, b.upper(), b + "s", b + "es", b[:-1] + "ies", b + "ed", b + "d",
+                   b[:-1] + "ied", b + "ing", b[:-1] + "ing", b + b[-1] + "ing",
+                   b + b[-1] + "ed", "went", b + "er"]
+        for a in dict.fromkeys(answers):
+            grid.append([b, a, [core.inflect_like(d, b, a) for d in distractors]])
+    all_en = [w["en"] for w in words]
+    real = []
+    pairs = sorted(set(inflected))
+    for base, answer in rnd.sample(pairs, min(500, len(pairs))):
+        other = rnd.choice(all_en)
+        real.append([other, base, answer, core.inflect_like(other, base, answer)])
+
+    # Wyniki tekstow: kilka dni czytania, takze z zerowa liczba luk.
+    tprog = {}
+    ops = []
+    ids = ["fleet_of_spy_drones", "user_1", "user_2", "t"]
+    for day in range(-6, 1):
+        clock.set(day)
+        for _ in range(4):
+            tid = rnd.choice(ids)
+            total = rnd.choice([0, 3, 5, 7, 8, 12])
+            correct = rnd.randint(0, total)
+            core.record_text_result(tprog, tid, correct, total)
+            ops.append([day, tid, correct, total])
+    clock.set(0)
+
+    id_cases = []
+    for text_ids, result_ids in (
+            ([], []), (["user_2"], []), ([], ["user_4"]), (["fleet", "user_x", None], []),
+            (["user_9", "user_10"], ["user_3"]), (["user_007"], []), (["xuser_5", "user_5a"], []),
+            (["user_1"], ["user_12", "t"])):
+        got = core.next_user_text_id([{"id": i} if i is not None else {} for i in text_ids],
+                                     {i: {"done": 1} for i in result_ids})
+        id_cases.append([text_ids, result_ids, got])
+
+    return {
+        "today": GOLDEN_TODAY.isoformat(),
+        "stage1": len(stage1),
+        "texts": rows,
+        "inflect_distractors": distractors,
+        "inflect_grid": grid,
+        "inflect_real": real,
+        "result_ops": ops,
+        "results": tprog,
+        "stats": {tid: core.text_stats({"id": tid}, tprog) for tid in ids + ["brak"]},
+        "next_ids": id_cases,
+    }
+
+
+def build_golden(core, words_raw, grammar_raw, texts):
     words = [core._prep(dict(w), core.word_id(w), "base") for w in words_raw]
     lex = core.build_lexicon(words, grammar_raw)
     lex_words = core.build_lexicon(words)
@@ -499,7 +628,8 @@ def build_golden(core, words_raw, grammar_raw):
         "history": golden_history(core, clock, words),
         "activity": golden_activity(core, clock),
         "grammar": golden_grammar(core, clock, grammar_raw, lex),
-        "forecast": [[u, n, list(core.plan_forecast(u, n))]
+        "reading": golden_reading(core, clock, words, texts),
+        "forecast":[[u, n, list(core.plan_forecast(u, n))]
                      for u in (0, 1, 9, 10, 11, 101, 3000, 5744) for n in (0, 5, 10, 15, 20)],
     }
 
@@ -555,7 +685,7 @@ def main():
         size, changed = write_json(os.path.join(OUT_DATA, name), data)
         report.append((os.path.join("public", "data", name), size, changed))
 
-    golden = build_golden(core, words, grammar)
+    golden = build_golden(core, words, grammar, texts)
     golden["meta"] = meta
     size, changed = write_json(os.path.join(OUT_GOLDEN, "golden.json"), golden)
     report.append((os.path.join("src", "domain", "__golden__", "golden.json"), size, changed))

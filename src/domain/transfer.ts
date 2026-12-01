@@ -1,6 +1,7 @@
 /**
  * Przenoszenie postępu plikiem: kopia zapasowa aplikacji i import plików
- * z wersji okienkowej (`progress.json`, `activity.json`).
+ * z wersji okienkowej (`progress.json`, `grammar_progress.json`,
+ * `activity.json`, `texts_progress.json`, `user_texts.json`).
  *
  * Dane żyją tylko w przeglądarce — telefon i komputer nie widzą nawzajem
  * swojego postępu. Plik jest jedyną drogą między urządzeniami, więc import
@@ -10,6 +11,14 @@
  */
 import { isIsoDate } from './dates'
 import { pyFloat, pyInt } from './pyround'
+import {
+  textsProgressFromJson,
+  textsProgressToJson,
+  userTextsFromJson,
+  type ReadingText,
+  type TextResult,
+  type TextsProgress,
+} from './reading'
 import { SM2_DEFAULT_EF, SM2_MAX_EF, SM2_MAX_IVL, SM2_MIN_EF, pruneProgress } from './sm2'
 import type { Activity, Progress, WordState } from './types'
 
@@ -27,6 +36,10 @@ export interface BackupFile {
   grammar_progress: Record<string, WordState>
   activity: Record<string, number>
   settings: Record<string, unknown>
+  /** Wyniki czytanek — kształt `texts_progress.json` wersji okienkowej. */
+  texts_progress: Record<string, TextResult>
+  /** Własne teksty do czytania — kształt `user_texts.json` wersji okienkowej. */
+  user_texts: ReadingText[]
 }
 
 /** Błąd importu z komunikatem gotowym do pokazania użytkownikowi. */
@@ -107,6 +120,10 @@ export function buildBackup(
   settings: object,
   exportedAt: Date,
   grammarProgress: Progress = new Map(),
+  reading: { results: TextsProgress; userTexts: readonly ReadingText[] } = {
+    results: new Map(),
+    userTexts: [],
+  },
 ): BackupFile {
   return {
     app: BACKUP_APP,
@@ -116,10 +133,18 @@ export function buildBackup(
     grammar_progress: progressToJson(grammarProgress),
     activity: activityToJson(activity),
     settings: { ...settings },
+    texts_progress: textsProgressToJson(reading.results),
+    user_texts: reading.userTexts.map((t) => ({ ...t })),
   }
 }
 
-export type ImportKind = 'backup' | 'desktop-progress' | 'desktop-grammar' | 'desktop-activity'
+export type ImportKind =
+  | 'backup'
+  | 'desktop-progress'
+  | 'desktop-grammar'
+  | 'desktop-activity'
+  | 'desktop-texts'
+  | 'desktop-user-texts'
 
 /** Klucz postępu gramatyki: `temat#numer` (klucz słówka to `kategoria:część_mowy:słowo`). */
 const GRAMMAR_ID_RE = /^[^:]+#\d+$/
@@ -132,13 +157,32 @@ export interface ImportPayload {
   grammar: Progress | null
   activity: Activity | null
   settings: Record<string, unknown> | null
+  /** Wyniki czytanek z pliku (`null`, gdy plik ich nie zawiera). */
+  texts: TextsProgress | null
+  /** Własne teksty do czytania z pliku (`null`, gdy plik ich nie zawiera). */
+  userTexts: ReadingText[] | null
   /** Ile wpisów postępu pominięto jako nieczytelne. */
   skipped: number
 }
 
+const NOTHING = {
+  progress: null,
+  grammar: null,
+  activity: null,
+  settings: null,
+  texts: null,
+  userTexts: null,
+  skipped: 0,
+} as const
+
+/** Wpis wyniku czytanki ma licznik podejść i nie ma pól harmonogramu powtórek. */
+function looksLikeTextResult(value: unknown): boolean {
+  return isPlainObject(value) && 'done' in value && !('ivl' in value) && !('ef' in value)
+}
+
 /**
- * Rozpoznaje i czyta plik: kopię tej aplikacji albo `progress.json` /
- * `activity.json` z wersji okienkowej. Rzuca `ImportError` z polskim
+ * Rozpoznaje i czyta plik: kopię tej aplikacji albo jeden z plików danych
+ * wersji okienkowej (rozpoznawany po zawartości). Rzuca `ImportError` z polskim
  * komunikatem, gdy pliku nie da się użyć — nigdy nie zwraca „pustego sukcesu”.
  */
 export function parseImportFile(text: string): ImportPayload {
@@ -148,6 +192,14 @@ export function parseImportFile(text: string): ImportPayload {
     data = JSON.parse(text.replace(/^﻿/, ''))
   } catch {
     throw new ImportError('Tego pliku nie da się odczytać — to nie jest poprawny JSON.')
+  }
+  // `user_texts.json` wersji okienkowej to lista tekstów.
+  if (Array.isArray(data)) {
+    const userTexts = userTextsFromJson(data)
+    if (userTexts.length === 0) {
+      throw new ImportError('To nie jest plik postępu Fiszek EN.')
+    }
+    return { ...NOTHING, kind: 'desktop-user-texts', userTexts }
   }
   if (!isPlainObject(data)) {
     throw new ImportError('To nie jest plik postępu Fiszek EN.')
@@ -171,6 +223,10 @@ export function parseImportFile(text: string): ImportPayload {
       grammar: grammar ? grammar.progress : null,
       activity: activityFromJson(data.activity),
       settings: isPlainObject(data.settings) ? data.settings : null,
+      // Kopie sprzed dodania czytanek nie mają tych pól — wtedy import
+      // czytanek nie rusza.
+      texts: isPlainObject(data.texts_progress) ? textsProgressFromJson(data.texts_progress) : null,
+      userTexts: Array.isArray(data.user_texts) ? userTextsFromJson(data.user_texts) : null,
       skipped: skipped + (grammar ? grammar.skipped : 0),
     }
   }
@@ -183,14 +239,14 @@ export function parseImportFile(text: string): ImportPayload {
     )
   }
   if (values.every((v) => typeof v === 'number') && Object.keys(data).every(isIsoDate)) {
-    return {
-      kind: 'desktop-activity',
-      progress: null,
-      grammar: null,
-      activity: activityFromJson(data),
-      settings: null,
-      skipped: 0,
+    return { ...NOTHING, kind: 'desktop-activity', activity: activityFromJson(data) }
+  }
+  if (values.every(looksLikeTextResult)) {
+    const texts = textsProgressFromJson(data)
+    if (texts.size === 0) {
+      throw new ImportError('W pliku nie ma żadnego wyniku czytanki.')
     }
+    return { ...NOTHING, kind: 'desktop-texts', texts }
   }
   if (values.some(isPlainObject)) {
     const { progress, skipped } = progressFromJson(data)
@@ -201,23 +257,9 @@ export function parseImportFile(text: string): ImportPayload {
     // się kluczami. Rozstrzyga większość kluczy.
     const grammarKeys = [...progress.keys()].filter((key) => GRAMMAR_ID_RE.test(key)).length
     if (grammarKeys * 2 > progress.size) {
-      return {
-        kind: 'desktop-grammar',
-        progress: null,
-        grammar: progress,
-        activity: null,
-        settings: null,
-        skipped,
-      }
+      return { ...NOTHING, kind: 'desktop-grammar', grammar: progress, skipped }
     }
-    return {
-      kind: 'desktop-progress',
-      progress,
-      grammar: null,
-      activity: null,
-      settings: null,
-      skipped,
-    }
+    return { ...NOTHING, kind: 'desktop-progress', progress, skipped }
   }
   throw new ImportError('To nie jest plik postępu Fiszek EN.')
 }

@@ -12,11 +12,14 @@
  */
 import type { FiszkiDb } from '@/db/db'
 import {
+  deleteUserText,
   loadAll,
   replaceAll,
   saveActivityDay,
   saveGrammarState,
   saveSettings,
+  saveTextResult,
+  saveUserText,
   saveWordState,
 } from '@/db/repo'
 import { markActivity } from '@/domain/activity'
@@ -36,6 +39,24 @@ import {
   type Topic,
 } from '@/domain/grammar'
 import { dailyPlan, type DailyPlan } from '@/domain/plan'
+import {
+  FIND_COUNT,
+  MIN_FIND_TARGETS,
+  buildFindExercise,
+  buildTextExercise,
+  checkFind,
+  gapCountFor,
+  mergeReading,
+  preparePastedText,
+  recordTextResult,
+  scorePct,
+  sortUserTexts,
+  type FindExercise,
+  type PastedText,
+  type ReadingText,
+  type TextExercise,
+  type TextsProgress,
+} from '@/domain/reading'
 import {
   answerGrammarItem,
   answerItem,
@@ -77,7 +98,7 @@ import type {
   Word,
   WordState,
 } from '@/domain/types'
-import { filterPool, prepWords } from '@/domain/words'
+import { filterPool, prepWords, wordStage } from '@/domain/words'
 
 export interface StoreDeps {
   db: FiszkiDb
@@ -128,6 +149,28 @@ export type RunView =
     }
   | { type: 'summary'; seq: number; topic: Topic }
 
+/** Wynik sprawdzonego tekstu: ile trafień na ile luk (albo szukanych słów). */
+export interface ReadingScore {
+  correct: number
+  total: number
+  pct: number
+}
+
+interface ReadingBase {
+  /** Numer ekranu — „Jeszcze raz” buduje nowe ćwiczenie z czystymi polami. */
+  seq: number
+  text: ReadingText
+  /** `null`, dopóki tekst nie został sprawdzony. */
+  score: ReadingScore | null
+}
+
+/** Otwarty tekst do czytania razem z ćwiczeniem (moduł „Czytanie”). */
+export type ReadingRun =
+  | (ReadingBase & { mode: 'gaps'; ex: TextExercise<Word> })
+  | (ReadingBase & { mode: 'find'; ex: FindExercise<Word> })
+
+export const NO_WORDS_IN_TEXT = 'W tym tekście nie znalazłem słów z Twojej bazy.'
+
 export type ImportStrategy = 'merge' | 'replace'
 
 export interface ImportSummary {
@@ -138,10 +181,15 @@ export interface ImportSummary {
   kept: number
   /** Ile ćwiczeń gramatycznych ma postęp po imporcie. */
   grammar: number
+  /** Ile tekstów do czytania ma wynik po imporcie. */
+  textResults: number
+  /** Ile własnych tekstów jest po imporcie. */
+  userTexts: number
 }
 
-/** Stan pobierania ćwiczeń gramatycznych (są pobierane dopiero na żądanie). */
-export type GrammarStatus = 'idle' | 'loading' | 'ready' | 'error'
+/** Stan pobierania danych dociąganych dopiero na żądanie (gramatyka, czytanki). */
+export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
+export type GrammarStatus = LoadStatus
 
 const NO_STORAGE =
   'Ta przeglądarka nie pozwala zapisywać danych (np. tryb prywatny). Możesz się uczyć, ' +
@@ -175,6 +223,16 @@ export class AppStore {
   grammarRun: GrammarRun | null = null
   runView: RunView | null = null
 
+  /** Wbudowane teksty do czytania; `null`, dopóki nie zostały pobrane. */
+  builtinTexts: ReadingText[] | null = null
+  textsStatus: LoadStatus = 'idle'
+  /** Teksty wklejone przez użytkownika (zapisane w przeglądarce). */
+  userTexts: ReadingText[] = []
+  /** Wyniki tekstów: ile razy przeczytany, najlepszy wynik. */
+  textResults: TextsProgress = new Map()
+  /** Otwarty tekst z ćwiczeniem; osobny od sesji słówek i sesji tematu. */
+  reading: ReadingRun | null = null
+
   private version = 0
   private readonly listeners = new Set<() => void>()
   private seq = 0
@@ -184,6 +242,8 @@ export class AppStore {
   private regradeCtx: { wid: string; prev: WordState | null } | null = null
   private grammarHeads: string[] = []
   private grammarLoad: Promise<boolean> | null = null
+  private textsLoad: Promise<boolean> | null = null
+  private stagePoolCache: { key: string; pool: Word[] } | null = null
   private lexiconCache: Set<string> | null = null
   private plIndexCache: PlIndex | null = null
   private poolCache: { key: string; pool: Word[] } | null = null
@@ -238,6 +298,8 @@ export class AppStore {
       this.progress = stored.progress
       this.grammarProgress = stored.grammar
       this.activity = stored.activity
+      this.textResults = stored.textResults
+      this.userTexts = stored.userTexts
       savedSettings = stored.settings
     } catch {
       // Bez IndexedDB aplikacja nadal uczy — tylko niczego nie zapamięta.
@@ -286,6 +348,37 @@ export class AppStore {
         this.notify()
       })
     return this.grammarLoad
+  }
+
+  /**
+   * Pobiera wbudowane teksty do czytania, jeśli jeszcze ich nie ma. Zwraca
+   * `true`, gdy są gotowe. Jak gramatyka: dopiero przy pierwszym wejściu
+   * w „Czytanie”, potem z cache service workera — także bez sieci.
+   */
+  ensureTexts(): Promise<boolean> {
+    if (this.builtinTexts) return Promise.resolve(true)
+    if (this.textsLoad) return this.textsLoad
+    this.textsStatus = 'loading'
+    this.notify()
+    this.textsLoad = this.deps
+      .fetchJson('/data/texts.json')
+      .then((raw) => {
+        if (!Array.isArray(raw)) throw new Error('Zły format bazy tekstów.')
+        this.builtinTexts = (raw as ReadingText[]).filter(
+          (t) => t && typeof t.id === 'string' && typeof t.body === 'string' && t.body !== '',
+        )
+        this.textsStatus = 'ready'
+        return true
+      })
+      .catch(() => {
+        this.textsStatus = 'error'
+        return false
+      })
+      .finally(() => {
+        this.textsLoad = null
+        this.notify()
+      })
+    return this.textsLoad
   }
 
   // ---- zapis ----------------------------------------------------------------
@@ -346,6 +439,20 @@ export class AppStore {
       this.poolCache = { key, pool: filterPool(this.words, { category, level, stage }) }
     }
     return this.poolCache.pool
+  }
+
+  /**
+   * Słowa z aktywnego etapu, bez filtra kategorii i poziomu — z nich dobierane
+   * są luki w czytankach (odpowiednik `App._stage_pool`).
+   */
+  get stagePool(): Word[] {
+    const { stage } = this.settings
+    if (stage === 'all') return this.words
+    if (this.stagePoolCache?.key !== stage) {
+      const wanted = Number(stage)
+      this.stagePoolCache = { key: stage, pool: this.words.filter((w) => wordStage(w) === wanted) }
+    }
+    return this.stagePoolCache.pool
   }
 
   /** Plan dnia dla bieżącego wyboru. */
@@ -436,6 +543,7 @@ export class AppStore {
   private begin(items: SessionItem<Word>[], kind: SessionKind = 'free'): void {
     this.grammarRun = null
     this.runView = null
+    this.reading = null
     this.session = beginSession(items, kind)
     this.advance()
   }
@@ -633,6 +741,7 @@ export class AppStore {
     this.session = null
     this.view = null
     this.regradeCtx = null
+    this.reading = null
     this.grammarRun = beginGrammarRun(topic, items)
     this.advanceRun()
   }
@@ -683,6 +792,121 @@ export class AppStore {
     this.notify()
   }
 
+  // ---- moduł „Czytanie” ------------------------------------------------------
+  /** Wszystkie teksty: wbudowane (gdy już pobrane), potem wklejone przez użytkownika. */
+  get texts(): ReadingText[] {
+    return [...(this.builtinTexts ?? []), ...this.userTexts]
+  }
+
+  findText(textId: string): ReadingText | null {
+    return this.texts.find((t) => t.id === textId) ?? null
+  }
+
+  /**
+   * Otwiera tekst i buduje ćwiczenie według ustawienia „Rodzaj ćwiczenia”
+   * (odpowiednik `App.start_text`). Zwraca komunikat, gdy ćwiczenia nie da
+   * się zrobić, albo `null`, gdy tekst jest gotowy.
+   *
+   * Luki dobierane są ze słów aktywnego etapu, z pierwszeństwem dla słów
+   * jeszcze nieopanowanych i zaległych.
+   */
+  startText(textId: string): string | null {
+    const text = this.findText(textId)
+    if (!text) return 'Nie ma takiego tekstu.'
+    const pool = this.stagePool
+    const today = this.deps.today()
+    let run: ReadingRun
+    if (this.settings.read_mode === 'find') {
+      const ex = buildFindExercise(text, pool, { progress: this.progress, today, count: FIND_COUNT })
+      if (ex.targets.length < MIN_FIND_TARGETS) return NO_WORDS_IN_TEXT
+      run = { mode: 'find', seq: ++this.seq, text, ex, score: null }
+    } else {
+      const ex = buildTextExercise(text, pool, {
+        progress: this.progress,
+        today,
+        rng: this.deps.rng,
+        maxGaps: gapCountFor(text.body),
+        numOptions: this.settings.num_options,
+      })
+      if (ex.gaps.length === 0) return NO_WORDS_IN_TEXT
+      run = { mode: 'gaps', seq: ++this.seq, text, ex, score: null }
+    }
+    // Czytanka, sesja słówek i sesja tematu nie biegną naraz.
+    this.session = null
+    this.view = null
+    this.regradeCtx = null
+    this.grammarRun = null
+    this.runView = null
+    this.reading = run
+    this.notify()
+    return null
+  }
+
+  /**
+   * Sprawdza cały tekst naraz (odpowiednik `_check_text` i `_check_find`).
+   *
+   * Każda luka — trafiona czy nie — zalicza się do powtórek swojego słowa
+   * i do dziennika aktywności; wynik tekstu trafia do jego statystyk.
+   * Zwraca `null`, gdy tekst był już sprawdzony.
+   */
+  checkReading(givens: readonly string[]): ReadingScore | null {
+    const run = this.reading
+    if (!run || run.score) return null
+    const today = this.deps.today()
+    const items = run.mode === 'gaps' ? run.ex.gaps : run.ex.targets
+    let correct = 0
+    items.forEach((item, i) => {
+      const given = givens[i] ?? ''
+      const ok = checkFind(item, given, this.lexicon)
+      item.given = given
+      item.correct = ok
+      if (ok) correct++
+      recordAnswer(this.progress, item.word.id, ok, today)
+      this.saveWord(item.word.id)
+    })
+    if (items.length > 0) {
+      const count = markActivity(this.activity, today, items.length)
+      this.write(() => saveActivityDay(this.deps.db, today, count))
+    }
+    const result = { ...recordTextResult(this.textResults, run.text.id, correct, items.length, today) }
+    this.write(() => saveTextResult(this.deps.db, run.text.id, result))
+    const score = { correct, total: items.length, pct: scorePct(correct, items.length) }
+    this.reading = { ...run, score }
+    this.notify()
+    return score
+  }
+
+  endReading(): void {
+    if (!this.reading) return
+    this.reading = null
+    this.notify()
+  }
+
+  /**
+   * Zapisuje wklejony tekst (odpowiednik `_save_pasted`). Zwraca gotowy wpis
+   * albo komunikat, dlaczego tekst się nie nadaje. Tekst zostaje wyłącznie
+   * w tej przeglądarce.
+   */
+  addUserText(input: { title: string; body: string; level: string }): PastedText {
+    const prepared = preparePastedText(input, this.stagePool, this.userTexts, this.textResults)
+    if (!prepared.ok) return prepared
+    const text = prepared.text
+    this.userTexts = [...this.userTexts, text]
+    this.write(() => saveUserText(this.deps.db, text))
+    this.notify()
+    return prepared
+  }
+
+  /** Usuwa własny tekst razem z jego wynikiem — inaczej odziedziczyłby go kolejny. */
+  removeUserText(textId: string): void {
+    if (!this.userTexts.some((t) => t.id === textId)) return
+    this.userTexts = this.userTexts.filter((t) => t.id !== textId)
+    this.textResults.delete(textId)
+    if (this.reading?.text.id === textId) this.reading = null
+    this.write(() => deleteUserText(this.deps.db, textId))
+    this.notify()
+  }
+
   // ---- kopia i import -------------------------------------------------------
   exportBackup(): BackupFile {
     return buildBackup(
@@ -691,6 +915,7 @@ export class AppStore {
       this.settings,
       new Date(),
       this.grammarProgress,
+      { results: this.textResults, userTexts: this.userTexts },
     )
   }
 
@@ -700,8 +925,8 @@ export class AppStore {
    *   merge   — scalenie: dla każdego słowa i ćwiczenia wygrywa nowszy stan
    *             (bezpieczne, można powtarzać),
    *   replace — zastąpienie tego, co plik zawiera (kopia: postęp słówek
-   *             i gramatyki, aktywność i ustawienia; `progress.json`: sam
-   *             postęp słówek).
+   *             i gramatyki, czytanki, aktywność i ustawienia;
+   *             `progress.json`: sam postęp słówek).
    *
    * Zapis jest jedną transakcją; dopiero gdy się powiedzie, podmieniamy dane
    * w pamięci. Trwająca sesja jest kończona — jej kolejka dotyczyła starego stanu.
@@ -739,16 +964,37 @@ export class AppStore {
     if (payload.settings && strategy === 'replace') {
       settings = this.clamp(payload.settings)
     }
+    let reading: { results: TextsProgress; userTexts: ReadingText[] } | undefined
+    if (payload.texts || payload.userTexts) {
+      reading =
+        strategy === 'replace'
+          ? {
+              // Zastępujemy tylko to, co plik zawiera — reszta czytanek zostaje.
+              results: payload.texts ? new Map(payload.texts) : this.textResults,
+              userTexts: payload.userTexts ? sortUserTexts(payload.userTexts) : this.userTexts,
+            }
+          : mergeReading(
+              { results: this.textResults, userTexts: this.userTexts },
+              { results: payload.texts, userTexts: payload.userTexts },
+            )
+    }
     // Sam postęp bez dziennika (plik z wersji okienkowej): odtwarzamy dziennik
     // z dat ostatnich odpowiedzi, tak jak robi to wersja okienkowa.
     if (activity.size === 0 && progress.size > 0) activity = seedActivityFromProgress(progress)
 
     await this.flush()
-    if (this.dbOk) await replaceAll(this.deps.db, { progress, grammar, activity, settings })
+    if (this.dbOk) {
+      await replaceAll(this.deps.db, { progress, grammar, activity, settings, reading })
+    }
     this.progress = progress
     this.grammarProgress = grammar
     this.activity = activity
     if (settings) this.settings = settings
+    if (reading) {
+      this.textResults = reading.results
+      this.userTexts = reading.userTexts
+    }
+    this.reading = null
     this.session = null
     this.view = null
     this.grammarRun = null
@@ -756,6 +1002,14 @@ export class AppStore {
     this.regradeCtx = null
     this.notify()
     if (this.settings.mode === 'everything') void this.ensureGrammar()
-    return { words: progress.size, added, updated, kept, grammar: grammar.size }
+    return {
+      words: progress.size,
+      added,
+      updated,
+      kept,
+      grammar: grammar.size,
+      textResults: this.textResults.size,
+      userTexts: this.userTexts.length,
+    }
   }
 }

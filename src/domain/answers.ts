@@ -22,7 +22,7 @@ export function pyStrip(s: string): string {
 }
 
 /** Pythonowe `s.split()` — podział po białych znakach, bez pustych elementów. */
-function pySplit(s: string): string[] {
+export function pySplit(s: string): string[] {
   const trimmed = s.replace(PY_WS_TRIM, '')
   return trimmed === '' ? [] : trimmed.split(PY_WS_RUN)
 }
