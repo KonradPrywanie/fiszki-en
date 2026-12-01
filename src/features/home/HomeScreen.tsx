@@ -39,6 +39,7 @@ export function HomeScreen() {
   // Powrót do menu (także przyciskiem „wstecz” przeglądarki) kończy sesję.
   useEffect(() => {
     if (store.session) store.endSession()
+    if (store.grammarRun) store.endRun()
   }, [store])
 
   const data = useMemo(() => {
@@ -221,6 +222,25 @@ export function HomeScreen() {
             W tym wyborze: {stats.total} {plural(stats.total, 'hasło', 'hasła', 'haseł')}
           </p>
         </Card>
+
+        <Link to="/gramatyka" className="block rounded-2xl active:opacity-80">
+          <Card className="flex items-center gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-ink">Gramatyka</h2>
+              <p className="mt-1 text-sm text-dim">
+                Tematy A2–C1: kiedy używamy, budowa, typowe błędy i ćwiczenia.
+              </p>
+              {store.grammarProgress.size > 0 ? (
+                <p className="mt-1 text-sm text-faint">
+                  Przećwiczone zadania: {store.grammarProgress.size}
+                </p>
+              ) : null}
+            </div>
+            <span aria-hidden className="shrink-0 text-2xl text-faint">
+              ›
+            </span>
+          </Card>
+        </Link>
       </div>
     </Screen>
   )

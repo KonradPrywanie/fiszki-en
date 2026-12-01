@@ -9,6 +9,7 @@ i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
 (publiczne, gałąź `main`). Wdrożone: etap 1, poprawka wymowy pod iPhone'a
 (potwierdzona przez Konrada) oraz tryby zadań „Odsłuch i wpisz” i „Wszystko +
 gramatyka” (wypchnięte 2026-12-01; na iPhonie jeszcze niesprawdzone).
+Gotowe lokalnie, czeka na push: moduł „Gramatyka”.
 
 ## Zasady projektu
 
@@ -32,13 +33,14 @@ gramatyka” (wypchnięte 2026-12-01; na iPhonie jeszcze niesprawdzone).
 | Logika z `core.py` w `src/domain/` | SM-2 z czterema ocenami, plan dnia, „już to znam”, sprawdzanie wpisanych odpowiedzi (słownik znanych form, synonimy), budowa luk, etapy i kategorie, liczniki, dziennik aktywności; **gramatyka**: `check_exercise`, `_grammar_match` (z portem `difflib`), `grammar_session`, `topic_stats`, trudność ćwiczeń |
 | Silnik sesji (`src/domain/session.ts`) | przepływy z `app.py`: karta „Nowe słowo”, powrót po 3 zadaniach, „już to znam” + cofnięcie, błąd wraca na koniec, sesja dowolna / powtórka / trudne słowa, przeplatanie zadań gramatycznych (co trzecia pozycja) |
 | Tryby zadań | wszystkie sześć z wersji okienkowej: Fiszki, Uzupełnianie luk, Wpisywanie, **Odsłuch i wpisz**, Mieszane, **Wszystko + gramatyka** |
+| Moduł „Gramatyka” | lista 36 tematów w 7 grupach (poziom, pasek opanowania, trafność, zaległe), karta tematu („Kiedy używamy”, „Budowa” z odsłuchem przykładów, „Uważaj na to”, rozkład trudności), „Ćwicz” i „Powtórka tematu”, podsumowanie z listą „Do przemyślenia” i „Przećwicz błędy” |
 | Ekrany | menu z paskiem „Ucz się: N powtórek + M nowych słów”, karta nowego słowa, fiszka z czterema ocenami i interwałem na przycisku, luka, wpisywanie i odsłuch („Trudne”/„Łatwe” po poprawnej), zadanie gramatyczne (wybierz formę / wpisz formę / popraw błąd, z pełnym zdaniem i wyjaśnieniem po odpowiedzi), podsumowanie z „Dalej z planem” i „Przećwicz błędy”, ustawienia |
 | Postęp | IndexedDB (Dexie, wersja 2), pola jak w `progress.json`; osobna tabela na postęp gramatyki (jak `grammar_progress.json`); zapis po każdej odpowiedzi |
 | Przenoszenie | kopia do pliku JSON i wczytanie (scal / zastąp), razem z postępem gramatyki; import `progress.json`, `grammar_progress.json` i `activity.json` z wersji okienkowej |
 | Wymowa | `speechSynthesis`, wybór angielskiego głosu, tempo, „wolniej”, automatyczne czytanie do wyłączenia; bez głosu aplikacja działa i chowa przyciski |
 | PWA | manifest, ikony (z ikony wersji okienkowej), service worker z trybem offline, `render.yaml`, `DEPLOY.md` |
 
-### Testy — `npm test` (293 testy, ok. 5 s)
+### Testy — `npm test` (305 testów, ok. 6 s)
 
 - **152 testy przeniesione z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
   (`describe('TestSM2')` → `it('test_progresja_interwalow')`): TestNormalizacja (4),
@@ -59,8 +61,9 @@ gramatyka” (wypchnięte 2026-12-01; na iPhonie jeszcze niesprawdzone).
   z błędem, literówki) oraz statystyki tematów.
 - **Własne**: silnik sesji z przeplataniem gramatyki (29), import/kopia/ustawienia
   (26), magazyn stanu z IndexedDB — w tym odświeżenie strony w środku sesji, oba
-  nowe tryby i aktualizacja bazy z wersji 1 do 2 (21), wymowa na atrapie
-  syntezatora, która zachowuje się jak iPhone (20).
+  nowe tryby, sesja z tematu gramatycznego i aktualizacja bazy z wersji 1 do 2
+  (27), lista tematów i sesja z tematu (6), wymowa na atrapie syntezatora, która
+  zachowuje się jak iPhone (20).
 
 **Nieprzeniesione** (dotyczą kolejnych etapów albo plików na dysku): TestCzytanie,
 TestCwiczenieOdwrotne, TestBazaTekstow, TestCzytanieCzescMowy,
@@ -123,6 +126,21 @@ i **po wyłączeniu serwera** sesja nadal dostaje zadania gramatyczne.
 i odblokowania mowy — mechanizm ten sam co w potwierdzonej poprawce wymowy;
 klawiatura ekranowa przy „popraw błąd”).
 
+### Sprawdzone ręcznie 2026-12-01 — moduł „Gramatyka”
+
+- **Przeglądarka wbudowana (375 px):** karta „Gramatyka” w menu → lista 36 tematów
+  w 7 grupach (`grammar.json` pobiera się dopiero tutaj) → karta tematu → „Ćwicz
+  (15 zadań)” → 15 zadań z nagłówkiem „‹ Temat” i licznikami → podsumowanie
+  „1 / 15 poprawnych (6%)” z listą „Do przemyślenia” → 15 wierszy w tabeli `grammar`.
+- **Edge bez okna, rozmiar telefonu wymuszony (375×812):** dziewięć zrzutów (menu,
+  lista, karta tematu góra i dół, zadanie, po odpowiedzi, podsumowanie góra i dół,
+  karta po sesji) — żaden element nie wychodzi poza ekran; po sesji na karcie
+  pojawia się „Powtórka tematu (15)”.
+- Zrzuty z przeglądarki wbudowanej bywały ucięte z prawej, gdy panel miał inną
+  szerokość — to cecha panelu, nie układu (pomiary DOM: brak przewijania w poziomie).
+
+**Niesprawdzone:** moduł na iPhonie.
+
 ### Zgłoszenie po wdrożeniu: na iPhonie cisza po naciśnięciu „Wymowa” (2026-12-01)
 
 **Stan: poprawka wdrożona i POTWIERDZONA przez Konrada na iPhonie (2026-12-01).**
@@ -163,6 +181,9 @@ klawiatura ekranowa przy „popraw błąd”).
 | „Kierunek” widoczny także w trybie „Wszystko + gramatyka” | słowa są tam fiszkami, więc kierunek ma znaczenie (okienkowa chowa to ustawienie, choć z niego korzysta) |
 | przycisk „Wstaw zdanie do poprawienia” w zadaniu „popraw błąd” | przepisywanie całego zdania na klawiaturze telefonu; pole startuje puste jak w okienkowej, a zdanie wstawione bez poprawki i tak nie przechodzi |
 | jedna odpowiedź na ekran pilnowana w magazynie stanu (`markAnswered`) | okienkowa blokuje to widżetami; tu ekran po odpowiedzi zostaje, a sesja wskazuje już następne zadanie |
+| na liście tematów cały wiersz otwiera temat (bez przycisku „Otwórz”) | większy cel dotyku; informacje te same: poziom, pasek, opanowane, trafność, zaległe |
+| tytuł tematu w treści karty, w pasku napis „Temat” | długie tytuły byłyby w pasku ucinane |
+| wejście do gramatyki z karty w menu, nie z paska akcji | pasek na dole zostaje dla sesji słówek; na wąskim ekranie nie mieści siedmiu przycisków |
 | brak: cel dzienny, rozmiar interfejsu | kolejne etapy |
 
 ## Spostrzeżenia o wersji okienkowej (przeniesione wiernie, do decyzji)
@@ -184,12 +205,8 @@ przeniesionymi z `test_core.py`, potem ekran.
 1. ~~Wdrożenie~~ — zrobione 2026-12-01 (GitHub, Render, iPhone).
 2. ~~Tryby „Odsłuch i wpisz” i „Wszystko + gramatyka”~~ — zrobione i wypchnięte
    2026-12-01 (logika gramatyki, zadania w sesji, postęp, kopia).
-3. **Moduł „Gramatyka”** — to, czego tryb mieszany nie daje: lista 36 tematów
-   w 7 grupach z paskiem opanowania i licznikiem zaległych, karta tematu („Kiedy
-   używamy”, tabela form z odsłuchem, „Uważaj na to”), sesja z jednego tematu
-   („Ćwicz” / „Powtórka tematu”), podsumowanie „do przemyślenia” i „Przećwicz
-   błędy”. Logika (`grammarSession`, `topicStats`, `diffCounts`) i ekran zadania
-   już są — zostają ekrany listy, karty i podsumowania.
+3. ~~Moduł „Gramatyka”~~ — zrobione 2026-12-01 (lista tematów, karta tematu, sesja
+   z tematu, podsumowanie). Czeka na push.
 4. **Czytanki** — `find_gap_candidates`, `build_text_exercise`,
    `build_find_exercise`, `inflect_like`; ekran z lukami w tekście i „znajdź słowa”.
    **Atrybucja z pola `credit` musi być widoczna przy każdym tekście gov.uk (OGL v3).**

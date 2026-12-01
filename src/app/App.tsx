@@ -1,4 +1,9 @@
 import { Navigate, Route, Routes } from 'react-router'
+import {
+  GrammarListScreen,
+  GrammarRunScreen,
+  TopicScreen,
+} from '@/features/grammar/GrammarScreens'
 import { HomeScreen } from '@/features/home/HomeScreen'
 import { SessionScreen } from '@/features/session/SessionScreen'
 import { SettingsScreen } from '@/features/settings/SettingsScreen'
@@ -42,6 +47,9 @@ export function App() {
     <Routes>
       <Route path="/" element={<HomeScreen />} />
       <Route path="/sesja" element={<SessionScreen />} />
+      <Route path="/gramatyka" element={<GrammarListScreen />} />
+      <Route path="/gramatyka/:topicId" element={<TopicScreen />} />
+      <Route path="/gramatyka/:topicId/cwiczenia" element={<GrammarRunScreen />} />
       <Route path="/ustawienia" element={<SettingsScreen />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

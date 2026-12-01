@@ -9,12 +9,18 @@ import { opcodes } from './difflib'
 import {
   DEFAULT_DIFF,
   GAP,
+  answerGrammarRun,
+  beginGrammarRun,
   checkExercise,
+  currentExercise,
   diffCounts,
   exDiff,
   fullSentence,
   gapFilled,
+  grammarRunAccuracy,
   grammarSession,
+  grammarTotals,
+  groupTopics,
   prepGrammar,
   shuffledOptions,
   topicStats,
@@ -290,6 +296,87 @@ describe('TestGramatykaBezPoblazania', () => {
     }
     expect([...first].sort()).toEqual(['a', 'b', 'c'])
     expect(ex.options).toEqual(['a', 'b', 'c']) // dane nietknięte
+  })
+})
+
+describe('moduł „Gramatyka”: lista tematów i sesja z tematu (z app.py)', () => {
+  it('grupy alfabetycznie, w grupie od najłatwiejszego poziomu, potem po tytule', () => {
+    const grouped = groupTopics(topics)
+    expect(grouped.map(([name]) => name)).toEqual([
+      'Czasowniki modalne', 'Czasy', 'Przyimki i łączniki', 'Przymiotniki i przysłówki',
+      'Rzeczowniki i określniki', 'Struktury zdania', 'Tryby warunkowe',
+    ])
+    expect(grouped.reduce((n, [, list]) => n + list.length, 0)).toBe(36)
+    const czasy = grouped.find(([name]) => name === 'Czasy')?.[1] ?? []
+    expect(czasy.slice(0, 4).map((t) => `${t.level} ${t.title}`)).toEqual([
+      'A2 Past Simple', 'A2 Present Continuous', 'A2 Present Simple', 'B1 Past Continuous',
+    ])
+    expect(czasy.map((t) => t.level)).toEqual([...czasy.map((t) => t.level)].sort())
+  })
+
+  it('temat bez grupy trafia do „Inne”, a dane wejściowe zostają w swojej kolejności', () => {
+    const input = [
+      { title: 'b', level: 'B1' },
+      { title: 'a', level: 'B1', group: 'Zzz' },
+      { title: 'c', level: 'A2' },
+    ]
+    expect(groupTopics(input)).toEqual([
+      ['Inne', [{ title: 'c', level: 'A2' }, { title: 'b', level: 'B1' }]],
+      ['Zzz', [{ title: 'a', level: 'B1', group: 'Zzz' }]],
+    ])
+    expect(input.map((t) => t.title)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('nagłówek listy: tematy, zadania, opanowane, do powtórki', () => {
+    const p = prog()
+    expect(grammarTotals(topics, p, TODAY)).toEqual({ topics: 36, total: 1296, learned: 0, due: 0 })
+    const first = topics[0] as Topic
+    recordAnswer(p, `${first.id}#0`, false, TODAY) // błąd → do powtórki dziś
+    recordAnswer(p, `${first.id}#1`, true, TODAY) // dobrze → jutro
+    p.set(`${first.id}#2`, { last: TODAY, correct: 4, wrong: 0, ivl: 30, rep: 4, ef: 2.5, due: '2026-04-15' })
+    expect(grammarTotals(topics, p, TODAY)).toEqual({ topics: 36, total: 1296, learned: 1, due: 1 })
+  })
+
+  it('sesja z tematu: wynik, lista „do przemyślenia”, koniec po ostatnim zadaniu', () => {
+    const topic = topics[0] as Topic
+    const items = grammarSession(topic, prog(), { today: TODAY, rng: seeded(6), limit: 4 })
+    const run = beginGrammarRun(topic, items)
+    expect(currentExercise(run)).toBe(items[0])
+    answerGrammarRun(run, true)
+    answerGrammarRun(run, false)
+    answerGrammarRun(run, true)
+    expect([run.pos, run.correct, run.missed]).toEqual([3, 2, [items[1]]])
+    expect(currentExercise(run)).toBe(items[3])
+    answerGrammarRun(run, false)
+    expect(currentExercise(run)).toBeNull()
+    expect(run.missed).toEqual([items[1], items[3]])
+    expect(run.items).toHaveLength(4) // błędne zadanie nie wraca w tej samej sesji
+    expect(grammarRunAccuracy(run)).toBe(50)
+    answerGrammarRun(run, true) // po końcu sesji nic się nie dzieje
+    expect([run.pos, run.correct]).toEqual([4, 2])
+  })
+
+  it('„Przećwicz błędy”: nowa sesja z samych pomyłek, z czystym licznikiem', () => {
+    const topic = topics[0] as Topic
+    const run = beginGrammarRun(topic, topic.exercises.slice(0, 3))
+    answerGrammarRun(run, false)
+    answerGrammarRun(run, true)
+    answerGrammarRun(run, false)
+    const again = beginGrammarRun(topic, run.missed)
+    expect(again.items).toEqual([topic.exercises[0], topic.exercises[2]])
+    expect([again.pos, again.correct, again.missed]).toEqual([0, 0, []])
+    expect(grammarRunAccuracy(beginGrammarRun(topic, []))).toBe(0)
+  })
+
+  it('„Ćwicz” bierze najpierw nowe zadania, „Powtórka tematu” tylko zaległe', () => {
+    const topic = topics[0] as Topic
+    const p = prog()
+    for (const i of [0, 1, 2]) recordAnswer(p, `${topic.id}#${i}`, false, TODAY)
+    const practice = grammarSession(topic, p, { today: TODAY, rng: seeded(1), limit: 10 })
+    expect(practice).toHaveLength(10)
+    expect(practice.some((e) => ['#0', '#1', '#2'].some((s) => e.id.endsWith(s)))).toBe(false)
+    const review = grammarSession(topic, p, { today: TODAY, rng: seeded(1), limit: 10, onlyDue: true })
+    expect(review.map((e) => e.id).sort()).toEqual([`${topic.id}#0`, `${topic.id}#1`, `${topic.id}#2`])
   })
 })
 

@@ -23,10 +23,15 @@ import { markActivity } from '@/domain/activity'
 import { buildLexicon, buildPlIndex, type PlIndex } from '@/domain/answers'
 import { buildGap, type GapItem } from '@/domain/gap'
 import {
+  answerGrammarRun,
+  beginGrammarRun,
   checkExercise,
+  currentExercise,
+  grammarSession,
   prepGrammar,
   shuffledOptions,
   type Exercise,
+  type GrammarRun,
   type RawTopic,
   type Topic,
 } from '@/domain/grammar'
@@ -106,6 +111,23 @@ export type View =
   | (ViewBase & { type: 'grammar'; ex: Exercise; topic: Topic; options: string[] })
   | (ViewBase & { type: 'summary' })
 
+/** Ekran sesji z jednego tematu gramatycznego (moduł „Gramatyka”). */
+export type RunView =
+  | {
+      type: 'exercise'
+      seq: number
+      ex: Exercise
+      topic: Topic
+      /** Opcje „wybierz formę” już przetasowane. */
+      options: string[]
+      /** Liczniki z chwili zbudowania ekranu. */
+      taskNo: number
+      taskCount: number
+      correct: number
+      answered: number
+    }
+  | { type: 'summary'; seq: number; topic: Topic }
+
 export type ImportStrategy = 'merge' | 'replace'
 
 export interface ImportSummary {
@@ -148,6 +170,10 @@ export class AppStore {
 
   session: Session<Word> | null = null
   view: View | null = null
+
+  /** Sesja z jednego tematu gramatycznego; osobna od sesji słówek. */
+  grammarRun: GrammarRun | null = null
+  runView: RunView | null = null
 
   private version = 0
   private readonly listeners = new Set<() => void>()
@@ -408,6 +434,8 @@ export class AppStore {
   }
 
   private begin(items: SessionItem<Word>[], kind: SessionKind = 'free'): void {
+    this.grammarRun = null
+    this.runView = null
     this.session = beginSession(items, kind)
     this.advance()
   }
@@ -474,7 +502,7 @@ export class AppStore {
    * odpowiedź z tego samego ekranu zapisałaby się podwójnie i przeskoczyła
    * zadanie. Zwraca `false`, gdy ten ekran ma już odpowiedź.
    */
-  private markAnswered(view: View): boolean {
+  private markAnswered(view: { seq: number }): boolean {
     if (this.answeredSeq === view.seq) return false
     this.answeredSeq = view.seq
     return true
@@ -571,6 +599,90 @@ export class AppStore {
     return correct
   }
 
+  // ---- moduł „Gramatyka”: sesja z jednego tematu ------------------------------
+  /**
+   * Zaczyna ćwiczenia z tematu (odpowiednik `App.start_grammar`).
+   *
+   * `onlyDue` — „Powtórka tematu”: tylko zadania już robione, których termin
+   * wypada dziś. Zwraca `false`, gdy nie ma czego ćwiczyć.
+   */
+  startTopic(topicId: string, onlyDue = false): boolean {
+    const topic = this.grammar?.find((t) => t.id === topicId)
+    if (!topic) return false
+    const items = grammarSession(topic, this.grammarProgress, {
+      today: this.deps.today(),
+      rng: this.deps.rng,
+      limit: this.settings.session_len,
+      onlyDue,
+    })
+    if (items.length === 0) return false
+    this.beginRun(topic, items)
+    return true
+  }
+
+  /** Nowa sesja z samych zadań, w których padł błąd. */
+  practiceRunMissed(): boolean {
+    const run = this.grammarRun
+    if (!run || run.missed.length === 0) return false
+    this.beginRun(run.topic, run.missed)
+    return true
+  }
+
+  private beginRun(topic: Topic, items: readonly Exercise[]): void {
+    // Sesja tematu i sesja słówek nie biegną naraz.
+    this.session = null
+    this.view = null
+    this.regradeCtx = null
+    this.grammarRun = beginGrammarRun(topic, items)
+    this.advanceRun()
+  }
+
+  /** Buduje kolejny ekran sesji tematu (odpowiednik `App.next_exercise`). */
+  advanceRun(): void {
+    const run = this.grammarRun
+    if (!run) return
+    const ex = currentExercise(run)
+    const seq = ++this.seq
+    this.runView = ex
+      ? {
+          type: 'exercise',
+          seq,
+          ex,
+          topic: run.topic,
+          options: shuffledOptions(ex, this.deps.rng),
+          taskNo: run.pos + 1,
+          taskCount: run.items.length,
+          correct: run.correct,
+          answered: run.pos,
+        }
+      : { type: 'summary', seq, topic: run.topic }
+    this.notify()
+  }
+
+  /**
+   * Odpowiedź na zadanie w sesji tematu. Zapis w postępie gramatyki i dzienniku
+   * aktywności; ekran zostaje (pełne zdanie i wyjaśnienie), dalej przez `advanceRun`.
+   */
+  answerRun(given: string): boolean | null {
+    const run = this.grammarRun
+    const view = this.runView
+    if (!run || view?.type !== 'exercise') return null
+    if (!this.markAnswered(view)) return null
+    const correct = checkExercise(view.ex, given, this.lexicon)
+    recordAnswer(this.grammarProgress, view.ex.id, correct, this.deps.today())
+    this.saveGrammar(view.ex.id)
+    this.countAnswer()
+    answerGrammarRun(run, correct)
+    this.notify()
+    return correct
+  }
+
+  endRun(): void {
+    this.grammarRun = null
+    this.runView = null
+    this.notify()
+  }
+
   // ---- kopia i import -------------------------------------------------------
   exportBackup(): BackupFile {
     return buildBackup(
@@ -639,6 +751,8 @@ export class AppStore {
     if (settings) this.settings = settings
     this.session = null
     this.view = null
+    this.grammarRun = null
+    this.runView = null
     this.regradeCtx = null
     this.notify()
     if (this.settings.mode === 'everything') void this.ensureGrammar()

@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useStore } from '@/app/StoreContext'
 import type { View } from '@/app/store'
-import { Screen } from '@/components/ui'
+import { Button, Screen } from '@/components/ui'
 import type { Word } from '@/domain/types'
 import { DEFAULT_LEVEL, catLabel } from '@/domain/words'
 import { short } from '@/lib/format'
@@ -27,7 +27,73 @@ interface FrameProps {
   children: ReactNode
 }
 
-/** Rama ekranu zadania: „‹ Menu”, liczniki, podtytuł, treść i przypięty dół. */
+interface TaskFrameProps {
+  /** Napis na przycisku wyjścia („‹ Menu”, „‹ Temat”). */
+  exitLabel: string
+  onExit: () => void
+  /** „Zadanie 3 / 15 · Wynik 2 / 2”; `null` na ekranie podsumowania. */
+  counters: string | null
+  subtitle: string
+  badge?: ReactNode
+  /** Coś nad podtytułem (np. cofnięcie „już to znam”). */
+  above?: ReactNode
+  footer?: ReactNode
+  children: ReactNode
+}
+
+/**
+ * Rama ekranu zadania: przycisk wyjścia, liczniki, podtytuł, treść i przypięty
+ * dół. Wspólna dla sesji słówek i sesji z tematu gramatycznego.
+ */
+export function TaskFrame({
+  exitLabel,
+  onExit,
+  counters,
+  subtitle,
+  badge,
+  above,
+  footer,
+  children,
+}: TaskFrameProps) {
+  return (
+    <Screen
+      top={
+        <div>
+          {/* Pasek pod notchem: w zainstalowanej PWA na iOS zegar i bateria są
+              białe (status bar „black-translucent”), więc tło pod nimi musi być
+              ciemne także na jasnych ekranach sesji. Poza iPhonem ma wysokość 0. */}
+          <div className="bg-brand-900 pt-[env(safe-area-inset-top)]" />
+          <div className="flex items-center justify-between gap-3 px-4 pt-3">
+            <button
+              type="button"
+              onClick={onExit}
+              className="min-h-10 shrink-0 rounded-full border border-line bg-surface px-4 text-sm font-semibold text-brand-700"
+            >
+              {exitLabel}
+            </button>
+            {counters ? (
+              <span className="text-right text-sm tabular-nums text-dim">{counters}</span>
+            ) : null}
+          </div>
+        </div>
+      }
+      footer={footer}
+    >
+      <div className="flex min-h-full flex-col gap-3">
+        {above}
+        {subtitle ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{subtitle}</p>
+            {badge}
+          </div>
+        ) : null}
+        {children}
+      </div>
+    </Screen>
+  )
+}
+
+/** Rama ekranu zadania w sesji słówek: „‹ Menu”, liczniki sesji, cofnięcie „już to znam”. */
 export function SessionFrame({ view, subtitle, badge, footer, children }: FrameProps) {
   const store = useStore()
   const navigate = useNavigate()
@@ -40,42 +106,21 @@ export function SessionFrame({ view, subtitle, badge, footer, children }: FrameP
   useKeys({ 'ctrl+z': view.undoWord ? () => store.undoKnown() : null })
 
   return (
-    <Screen
-      top={
-        <div>
-          {/* Pasek pod notchem: w zainstalowanej PWA na iOS zegar i bateria są
-              białe (status bar „black-translucent”), więc tło pod nimi musi być
-              ciemne także na jasnych ekranach sesji. Poza iPhonem ma wysokość 0. */}
-          <div className="bg-brand-900 pt-[env(safe-area-inset-top)]" />
-          <div className="flex items-center justify-between gap-3 px-4 pt-3">
-            <button
-              type="button"
-              onClick={exit}
-              className="min-h-10 rounded-full border border-line bg-surface px-4 text-sm font-semibold text-brand-700"
-            >
-              ‹ Menu
-            </button>
-            {view.type !== 'summary' ? (
-              <span className="text-right text-sm tabular-nums text-dim">
-                Zadanie {view.taskNo} / {view.taskCount} · Wynik {view.correct} / {view.answered}
-              </span>
-            ) : null}
-          </div>
-        </div>
+    <TaskFrame
+      exitLabel="‹ Menu"
+      onExit={exit}
+      counters={
+        view.type !== 'summary'
+          ? `Zadanie ${view.taskNo} / ${view.taskCount} · Wynik ${view.correct} / ${view.answered}`
+          : null
       }
+      subtitle={subtitle}
+      badge={badge}
+      above={view.undoWord ? <UndoKnownButton word={view.undoWord} /> : null}
       footer={footer}
     >
-      <div className="flex min-h-full flex-col gap-3">
-        {view.undoWord ? <UndoKnownButton word={view.undoWord} /> : null}
-        {subtitle ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{subtitle}</p>
-            {badge}
-          </div>
-        ) : null}
-        {children}
-      </div>
-    </Screen>
+      {children}
+    </TaskFrame>
   )
 }
 
@@ -147,6 +192,31 @@ export function Example({ word }: { word: Word }) {
 
 export function Divider() {
   return <div className="my-3 h-px w-16 bg-line" />
+}
+
+/** Wspólne cechy pól, w które wpisuje się odpowiedź: bez podpowiedzi klawiatury. */
+export const ANSWER_FIELD = {
+  enterKeyHint: 'done',
+  autoCapitalize: 'none',
+  autoCorrect: 'off',
+  autoComplete: 'off',
+  spellCheck: false,
+} as const
+
+/** Kolor pola odpowiedzi: przed sprawdzeniem neutralny, potem zielony albo czerwony. */
+export function fieldTone(correct: boolean | null): string {
+  if (correct === null) return 'border-line bg-bg focus:border-brand-500'
+  return correct ? 'border-ok-500 bg-ok-50' : 'border-bad-500 bg-bad-50'
+}
+
+/** „Dalej” po odpowiedzi; działa też z klawiatury (Enter, spacja). */
+export function NextButton({ onNext, label = 'Dalej' }: { onNext: () => void; label?: string }) {
+  useKeys({ enter: onNext, ' ': onNext })
+  return (
+    <Button className="w-full" onClick={onNext}>
+      {label}
+    </Button>
+  )
 }
 
 interface OptionListProps {

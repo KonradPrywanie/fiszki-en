@@ -283,6 +283,100 @@ export function checkExercise(
   return expected.some((e) => grammarMatch(given, e, wrong, lexicon))
 }
 
+// --------------------------------------------------------------------------
+// Moduł „Gramatyka”: lista tematów i sesja z jednego tematu
+// --------------------------------------------------------------------------
+
+/**
+ * Tematy pogrupowane jak na liście w wersji okienkowej: grupy alfabetycznie,
+ * w grupie od najłatwiejszego poziomu, potem po tytule. Temat bez grupy trafia
+ * do „Inne”.
+ *
+ * Porównujemy operatorem `<` (po kodach znaków), nie `localeCompare` —
+ * kolejność ma być ta sama co pythonowe `sorted()`.
+ */
+export function groupTopics<T extends { group?: string; level?: string; title: string }>(
+  topics: readonly T[],
+): Array<[group: string, topics: T[]]> {
+  const groups = new Map<string, T[]>()
+  for (const t of topics) {
+    const name = t.group ?? 'Inne'
+    const list = groups.get(name)
+    if (list) list.push(t)
+    else groups.set(name, [t])
+  }
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  return [...groups.entries()]
+    .sort(([a], [b]) => cmp(a, b))
+    .map(([name, list]) => [
+      name,
+      [...list].sort((a, b) => cmp(a.level ?? '', b.level ?? '') || cmp(a.title, b.title)),
+    ])
+}
+
+export interface GrammarTotals {
+  topics: number
+  total: number
+  learned: number
+  due: number
+}
+
+/** Nagłówek listy tematów: ile tematów i zadań, ile opanowanych, ile do powtórki. */
+export function grammarTotals(
+  topics: readonly HasExercises<{ id: string }>[],
+  progress: Progress,
+  today: string,
+): GrammarTotals {
+  const out: GrammarTotals = { topics: topics.length, total: 0, learned: 0, due: 0 }
+  for (const t of topics) {
+    const st = topicStats(t, progress, today)
+    out.total += st.total
+    out.learned += st.learned
+    out.due += st.due
+  }
+  return out
+}
+
+/**
+ * Sesja ćwiczeń z jednego tematu (odpowiednik pól `g_items`, `g_pos`,
+ * `g_correct`, `g_missed` z `app.py`).
+ */
+export interface GrammarRun {
+  topic: Topic
+  items: Exercise[]
+  pos: number
+  correct: number
+  /** Zadania z błędem — do „Do przemyślenia” i „Przećwicz błędy”. */
+  missed: Exercise[]
+}
+
+export function beginGrammarRun(topic: Topic, items: readonly Exercise[]): GrammarRun {
+  return { topic, items: [...items], pos: 0, correct: 0, missed: [] }
+}
+
+/** Bieżące zadanie albo `null`, gdy sesja się skończyła (pora na podsumowanie). */
+export function currentExercise(run: GrammarRun): Exercise | null {
+  return run.items[run.pos] ?? null
+}
+
+/**
+ * Zapisuje w sesji wynik bieżącego zadania i przesuwa ją dalej. Inaczej niż
+ * przy słówkach błędne zadanie nie wraca w tej samej sesji — trafia na listę
+ * „do przemyślenia”, a wraca przez „Przećwicz błędy” albo własny termin powtórki.
+ */
+export function answerGrammarRun(run: GrammarRun, correct: boolean): void {
+  const ex = currentExercise(run)
+  if (!ex) return
+  if (correct) run.correct += 1
+  else run.missed.push(ex)
+  run.pos += 1
+}
+
+/** Skuteczność sesji w procentach (dzielenie całkowite, jak w wersji okienkowej). */
+export function grammarRunAccuracy(run: GrammarRun): number {
+  return run.items.length ? floorDiv(100 * run.correct, run.items.length) : 0
+}
+
 /** Pełne poprawne zdanie — do pokazania i odczytania po odpowiedzi. */
 export function fullSentence(ex: RawExercise): string {
   return ex.type === 'fix' ? (ex.answer ?? '') : gapFilled(ex.q ?? '', ex.answer ?? '')

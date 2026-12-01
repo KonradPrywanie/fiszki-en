@@ -543,3 +543,131 @@ describe('aktualizacja bazy w przeglądarce (wersja 1 → 2)', () => {
     expect(store.storageWarning).toBeNull()
   })
 })
+
+describe('moduł „Gramatyka”: sesja z jednego tematu', () => {
+  const TOPIC = 'present_perfect'
+
+  async function ready(db = new FiszkiDb(`test-${++dbCounter}`)): Promise<AppStore> {
+    const store = makeStore(db)
+    await store.init()
+    store.setSettings({ session_len: 10 })
+    await store.ensureGrammar()
+    return store
+  }
+  /** Bieżące zadanie sesji tematu (rzuca, gdy to już podsumowanie). */
+  function exercise(store: AppStore) {
+    const view = store.runView
+    if (view?.type !== 'exercise') throw new Error('oczekiwano zadania')
+    return view
+  }
+
+  it('bez pobranej gramatyki i dla nieznanego tematu sesja się nie zaczyna', async () => {
+    const store = makeStore(new FiszkiDb(`test-${++dbCounter}`))
+    await store.init()
+    expect(store.startTopic(TOPIC)).toBe(false) // gramatyka jeszcze niepobrana
+    await store.ensureGrammar()
+    expect(store.startTopic('nie_ma_takiego')).toBe(false)
+    expect(store.runView).toBeNull()
+  })
+
+  it('„Ćwicz”: tyle zadań, ile wynosi długość sesji, od łatwych do trudnych', async () => {
+    const store = await ready()
+    expect(store.startTopic(TOPIC)).toBe(true)
+    const run = store.grammarRun
+    expect(run?.items).toHaveLength(10)
+    expect(run?.topic.id).toBe(TOPIC)
+    const order = { easy: 0, medium: 1, hard: 2 } as Record<string, number>
+    const ranks = (run?.items ?? []).map((e) => order[e.diff ?? 'medium'] ?? 1)
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
+    expect(exercise(store)).toMatchObject({ taskNo: 1, taskCount: 10, correct: 0, answered: 0 })
+  })
+
+  it('przebieg: odpowiedzi, liczniki, podsumowanie i „Przećwicz błędy”', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = await ready(db)
+    store.startTopic(TOPIC)
+
+    const first = exercise(store)
+    expect(store.answerRun(first.ex.answer ?? '')).toBe(true)
+    expect(store.runView).toBe(first) // wyjaśnienie zostaje na ekranie do „Dalej”
+    expect(store.answerRun('drugi raz')).toBeNull() // jedna odpowiedź na ekran
+    expect(store.grammarProgress.get(first.ex.id)).toMatchObject({ correct: 1, wrong: 0, ivl: 1 })
+    store.advanceRun()
+
+    const second = exercise(store)
+    expect(second).toMatchObject({ taskNo: 2, taskCount: 10, correct: 1, answered: 1 })
+    expect(store.answerRun('zupełnie nie to')).toBe(false)
+    expect(store.grammarProgress.get(second.ex.id)).toMatchObject({ correct: 0, wrong: 1, due: TODAY })
+    store.advanceRun()
+
+    for (let i = 0; i < 8; i++) {
+      const view = exercise(store)
+      store.answerRun(view.ex.answer ?? '')
+      store.advanceRun()
+    }
+    expect(store.runView).toMatchObject({ type: 'summary' })
+    expect(store.grammarRun).toMatchObject({ correct: 9, pos: 10 })
+    expect(store.grammarRun?.missed).toEqual([second.ex])
+    expect(store.activity.get(TODAY)).toBe(10)
+    expect(store.progress.size).toBe(0) // słówek to nie rusza
+
+    await store.flush()
+    expect(plain((await loadAll(db)).grammar)).toEqual(plain(store.grammarProgress))
+
+    // „Przećwicz błędy”: sama pomyłka, licznik od zera.
+    expect(store.practiceRunMissed()).toBe(true)
+    expect(exercise(store)).toMatchObject({ ex: second.ex, taskNo: 1, taskCount: 1, correct: 0 })
+    store.answerRun(second.ex.answer ?? '')
+    store.advanceRun()
+    expect(store.runView?.type).toBe('summary')
+    expect(store.practiceRunMissed()).toBe(false) // tym razem bez błędów
+    expect(store.grammarProgress.get(second.ex.id)).toMatchObject({ correct: 1, wrong: 1 })
+  })
+
+  it('„Powtórka tematu”: tylko zadania już robione, których termin wypada dziś', async () => {
+    const store = await ready()
+    expect(store.startTopic(TOPIC, true)).toBe(false) // nic jeszcze nie było ćwiczone
+    store.startTopic(TOPIC)
+    const wrong: string[] = []
+    for (let i = 0; i < 10; i++) {
+      const view = exercise(store)
+      const ok = i >= 3 // trzy pierwsze źle → zalegają jeszcze dziś
+      if (!ok) wrong.push(view.ex.id)
+      store.answerRun(ok ? (view.ex.answer ?? '') : 'źle')
+      store.advanceRun()
+    }
+    expect(store.startTopic(TOPIC, true)).toBe(true)
+    expect(store.grammarRun?.items.map((e) => e.id).sort()).toEqual([...wrong].sort())
+    // Następne „Ćwicz” bierze najpierw zadania, których jeszcze nie było.
+    store.startTopic(TOPIC)
+    const done = new Set([...store.grammarProgress.keys()])
+    expect(store.grammarRun?.items.some((e) => done.has(e.id))).toBe(false)
+  })
+
+  it('sesja tematu i sesja słówek nie biegną naraz', async () => {
+    const store = await ready()
+    store.startFree()
+    expect(store.session).not.toBeNull()
+    store.startTopic(TOPIC)
+    expect([store.session, store.view]).toEqual([null, null])
+    expect(store.runView?.type).toBe('exercise')
+    store.startFree()
+    expect([store.grammarRun, store.runView]).toEqual([null, null])
+    store.startTopic(TOPIC)
+    store.endRun()
+    expect([store.grammarRun, store.runView]).toEqual([null, null])
+  })
+
+  it('postęp z modułu i z trybu „Wszystko + gramatyka” to ten sam harmonogram', async () => {
+    const store = await ready()
+    store.startTopic(TOPIC)
+    const view = exercise(store)
+    store.answerRun(view.ex.answer ?? '')
+    store.endRun()
+    // To samo zadanie nie jest już „nowe” dla sesji mieszanej z tego tematu.
+    const topic = store.grammar?.find((t) => t.id === TOPIC)
+    expect(topic?.exercises).toContain(view.ex)
+    expect(store.grammarProgress.get(view.ex.id)?.first).toBe(TODAY)
+    expect(store.exportBackup().grammar_progress[view.ex.id]).toMatchObject({ correct: 1 })
+  })
+})
