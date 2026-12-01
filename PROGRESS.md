@@ -5,8 +5,9 @@ Python + Tkinter, wersja 1.8.0). Cel: nauka na telefonie, wystawienie na Renderz
 tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 
 **Ostatnia aktualizacja: 2026-12-01 — etap 1 gotowy lokalnie, NIEWDROŻONY.**
-Repozytorium jest tylko na dysku (jeden commit, bez `origin`). Przed pierwszym
-pushem przeczytaj „Zanim wypchniesz pierwszy raz” w `DEPLOY.md`.
+Repozytorium jest tylko na dysku; `origin` wskazuje na
+`KonradPrywanie/fiszki-en`, którego jeszcze nie ma na GitHubie. Decyzja Konrada
+z 2026-12-01: **repozytorium publiczne**. Kroki wdrożenia — `DEPLOY.md`.
 
 ## Zasady projektu
 
@@ -112,7 +113,7 @@ build na Renderze.
 Kolejność według przydatności na telefonie. Każdy krok: najpierw logika z testami
 przeniesionymi z `test_core.py`, potem ekran.
 
-1. **Wdrożenie** — decyzja o repozytorium (publiczne / prywatne), push, blueprint
+1. **Wdrożenie** — założyć puste, publiczne repozytorium `fiszki-en`, push, blueprint
    na Renderze, instalacja na iPhonie i sprawdzenie listy „Niesprawdzone” wyżej.
 2. **Gramatyka** — `check_exercise`, `_grammar_match`, `grammar_session`,
    `shuffled_options`, `topic_stats`; ekrany listy tematów, karty tematu, trzech

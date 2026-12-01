@@ -18,8 +18,8 @@ ekranie głównym.
 | Sekrety w repozytorium | ✅ brak — aplikacja nie ma kluczy API |
 | Tożsamość Gita | ✅ ustawiona **lokalnie w repo** (nie globalnie) |
 | Repozytorium Gita | ✅ gałąź `main`, pierwszy commit lokalny |
-| Zdalne `origin` | ❌ **nie ustawione** — patrz krok 1 |
-| Wypchnięte na GitHub | ❌ **nie** — czeka na decyzję niżej |
+| Zdalne `origin` | ✅ `https://github.com/KonradPrywanie/fiszki-en.git` — samo repozytorium trzeba jeszcze założyć (krok 1) |
+| Wypchnięte na GitHub | ❌ jeszcze nie — decyzja z 2026-12-01: repozytorium **publiczne** |
 | Serwis na Renderze | ❌ nie założony |
 
 ---
@@ -27,6 +27,9 @@ ekranie głównym.
 ## Zanim wypchniesz pierwszy raz — co stanie się jawne
 
 Przeczytaj to raz, przed krokiem 1. Tego nie da się potem cofnąć jednym kliknięciem.
+
+**Decyzja (2026-12-01): repozytorium publiczne** — tak jak FitPlanner i FITKonrad.
+Jawne będą więc: kod, historia zmian, baza słówek i adres e-mail z commitów.
 
 1. **Baza słówek będzie publiczna niezależnie od rodzaju repozytorium.** Aplikacja
    pobiera ją z adresu `https://…onrender.com/data/words.json` — każdy, kto zna adres
@@ -66,11 +69,11 @@ Render nie ma dostępu do folderu wersji okienkowej, więc musi dostać gotowe p
 
 ## Krok 1 — wypchnij na GitHub
 
-Załóż na koncie `KonradPrywanie` repozytorium **`fiszki-en`** — **puste**, bez README
-i bez .gitignore, inaczej push się odbije. Potem:
+Załóż na koncie `KonradPrywanie` repozytorium **`fiszki-en`** — **publiczne** i
+**puste**: bez README, bez .gitignore i bez licencji, inaczej push się odbije.
+Zdalne `origin` jest już ustawione, więc potem wystarczy:
 
 ```bash
-git -C "C:\AI\Claude\FiszkiPWA" remote add origin https://github.com/KonradPrywanie/fiszki-en.git
 git -C "C:\AI\Claude\FiszkiPWA" push -u origin main
 ```
 
