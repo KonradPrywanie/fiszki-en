@@ -1,9 +1,10 @@
 /**
  * Ustawienia sesji — te same klucze co `settings.json` wersji okienkowej
  * (`mode`, `category`, `direction`, `num_options`, `session_len`, `level`,
- * `stage`, `new_per_day`, `tts_speed`, `read_mode`), plus dwa własne dla przeglądarki
+ * `stage`, `new_per_day`, `daily_goal`, `tts_speed`, `read_mode`), plus dwa własne dla przeglądarki
  * (`tts_voice` ma tu inne znaczenie, `auto_speak` nie istnieje w okienkowej).
  */
+import { DAILY_GOAL_CHOICES, DEFAULT_DAILY_GOAL } from './activity'
 import { DEFAULT_NEW_PER_DAY, NEW_PER_DAY_CHOICES } from './plan'
 import type { SessionMode } from './session'
 import { LEVELS } from './words'
@@ -30,6 +31,8 @@ export interface Settings {
   stage: StageChoice
   /** Plan dnia: ile nowych słów dziennie (resztę planu stanowią powtórki). */
   new_per_day: number
+  /** Cel dzienny: ile odpowiedzi (pierścień w menu, odcienie kalendarza). */
+  daily_goal: number
   /** Identyfikator głosu przeglądarki (`voiceURI`); pusty = wybór automatyczny. */
   tts_voice: string
   tts_speed: SpeechSpeed
@@ -80,6 +83,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   level: 'all',
   stage: '1',
   new_per_day: DEFAULT_NEW_PER_DAY,
+  daily_goal: DEFAULT_DAILY_GOAL,
   tts_voice: '',
   tts_speed: 'normal',
   auto_speak: true,
@@ -121,6 +125,7 @@ export function clampSettings(
     level: oneOf<string>(r.level, ['all', ...LEVELS], d.level),
     stage,
     new_per_day: oneOf<number>(Number(r.new_per_day), NEW_PER_DAY_CHOICES, d.new_per_day),
+    daily_goal: oneOf<number>(Number(r.daily_goal), DAILY_GOAL_CHOICES, d.daily_goal),
     tts_voice: typeof r.tts_voice === 'string' ? r.tts_voice : d.tts_voice,
     tts_speed: oneOf<SpeechSpeed>(r.tts_speed, ['slow', 'normal', 'fast'], d.tts_speed),
     auto_speak: typeof r.auto_speak === 'boolean' ? r.auto_speak : d.auto_speak,

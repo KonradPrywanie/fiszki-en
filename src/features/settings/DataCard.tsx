@@ -27,6 +27,8 @@ const KIND_LABEL: Record<ImportPayload['kind'], string> = {
 
 const words = (n: number) => `${n} ${plural(n, 'słowo', 'słowa', 'słów')}`
 const textsCount = (n: number) => `${n} ${plural(n, 'tekst', 'teksty', 'tekstów')}`
+/** `2026-03-16` → `16.03.2026` */
+const plDate = (iso: string) => iso.split('-').reverse().join('.')
 
 export function DataCard() {
   const store = useStore()
@@ -34,8 +36,39 @@ export function DataCard() {
   const [pending, setPending] = useState<{ name: string; payload: ImportPayload } | null>(null)
   const [message, setMessage] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
 
-  const backupName = `fiszki-en-kopia-${todayIso()}.json`
+  const reset = async () => {
+    setBusy(true)
+    try {
+      const n = await store.resetWordProgress()
+      setMessage({
+        tone: 'ok',
+        text:
+          `Postęp słówek wykasowany (${words(n)}). Kopia sprzed resetu została w tej ` +
+          'przeglądarce — „Przywróć postęp sprzed resetu” cofa tę operację.',
+      })
+    } catch {
+      setMessage({ tone: 'warn', text: 'Nie udało się wykasować postępu. Nic nie zostało zmienione.' })
+    } finally {
+      setConfirmReset(false)
+      setBusy(false)
+    }
+  }
+
+  const restore = async () => {
+    setBusy(true)
+    try {
+      const n = await store.restoreResetBackup()
+      if (n !== null) setMessage({ tone: 'ok', text: `Postęp przywrócony: ${words(n)}.` })
+    } catch {
+      setMessage({ tone: 'warn', text: 'Nie udało się przywrócić postępu. Kopia sprzed resetu zostaje.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const backupName =`fiszki-en-kopia-${todayIso()}.json`
   const canShare = useMemo(() => {
     if (typeof navigator === 'undefined' || typeof navigator.canShare !== 'function') return false
     try {
@@ -221,6 +254,50 @@ export function DataCard() {
           {message.text}
         </Notice>
       ) : null}
+
+      <div className="mt-1 flex flex-col gap-3 border-t border-line-soft pt-3">
+        <h3 className="text-sm font-semibold text-ink">Reset</h3>
+        {store.resetBackup ? (
+          <div className="flex flex-col gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-ink">
+            <p>
+              W tej przeglądarce jest kopia postępu sprzed resetu
+              {store.resetBackup.saved ? ` z ${plDate(store.resetBackup.saved)}` : ''}:{' '}
+              {words(store.resetBackup.words)}. Przywrócenie niczego nie cofa — słowa ćwiczone po
+              resecie zachowują nowszy stan.
+            </p>
+            <Button size="sm" className="self-start" disabled={busy} onClick={() => void restore()}>
+              Przywróć postęp sprzed resetu
+            </Button>
+          </div>
+        ) : null}
+        {confirmReset ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-bad-400 bg-bad-50 px-4 py-3 text-sm text-ink">
+            <p>
+              Wykasować postęp nauki słówek ({words(store.progress.size)})? Postęp gramatyki,
+              wyniki czytanek i kalendarz aktywności zostają. Dotychczasowy postęp zostanie
+              zachowany w kopii w tej przeglądarce i będzie można go przywrócić.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button kind="bad" size="sm" disabled={busy} onClick={() => void reset()}>
+                Wykasuj postęp słówek
+              </Button>
+              <Button kind="ghost" size="sm" disabled={busy} onClick={() => setConfirmReset(false)}>
+                Anuluj
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            kind="bad"
+            size="sm"
+            className="self-start"
+            disabled={busy || store.progress.size === 0}
+            onClick={() => setConfirmReset(true)}
+          >
+            Zresetuj postęp słówek
+          </Button>
+        )}
+      </div>
     </Card>
   )
 }

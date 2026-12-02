@@ -1,14 +1,22 @@
 /**
  * Dziennik aktywności (data → liczba odpowiedzi) — port `core.py`.
  *
- * W pierwszym etapie aplikacja tylko ZAPISUJE aktywność i pokazuje serię dni;
- * kalendarz cieplny (ekran Statystyk) to kolejny etap. Logika siatki jest już
- * przeniesiona i sprawdzona testami, żeby tamten etap był samym interfejsem.
+ * Aktywność zapisuje się po każdej odpowiedzi; z dziennika powstaje seria dni,
+ * pierścień dziennego celu, kalendarz cieplny i wykres ostatnich 30 dni
+ * (ekran Statystyk — `App._activity_card` i `App._activity_bars` z `app.py`).
  */
 import { addDays, weekday } from './dates'
 import type { Activity } from './types'
 
 export const DEFAULT_DAILY_GOAL = 20
+/** Cele dzienne do wyboru (liczba odpowiedzi). */
+export const DAILY_GOAL_CHOICES = [10, 20, 30, 50] as const
+/** Ile tygodni pokazuje kalendarz cieplny. */
+export const HEAT_WEEKS = 12
+export const WEEKDAYS = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'Sb', 'Nd'] as const
+export const MONTHS_SHORT = [
+  'sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru',
+] as const
 
 function count(activity: Activity, day: string): number {
   const val = activity.get(day)
@@ -114,4 +122,59 @@ export function activityShade(n: number, goal: number | null | undefined): 0 | 1
   if (n >= g * 0.6) return 3
   if (n >= g * 0.3) return 2
   return 1
+}
+
+/** Jaka część dziennego celu jest już zrobiona (0–1) — wypełnienie pierścienia. */
+export function goalFraction(done: number, goal: number): number {
+  return Math.min(1, done / Math.max(1, goal))
+}
+
+const dayOf = (iso: string) => Number(iso.slice(8, 10))
+const monthOf = (iso: string) => Number(iso.slice(5, 7))
+
+/**
+ * Skróty miesięcy pod kolumnami siatki: podpis dostaje kolumna, w której
+ * zaczyna się nowy miesiąc (jej pierwszy dzień wypada do siódmego).
+ */
+export function gridMonthLabels(grid: ReadonlyArray<readonly GridCell[]>): Array<string | null> {
+  return grid.map((col) => {
+    const first = col.find((cell) => cell !== null)
+    if (!first || dayOf(first[0]) > 7) return null
+    return MONTHS_SHORT[monthOf(first[0]) - 1] ?? null
+  })
+}
+
+/** Opis pola kalendarza: „16.03  —  12 odpowiedzi”. */
+export function heatHint(day: string, n: number): string {
+  const month = String(monthOf(day)).padStart(2, '0')
+  return `${dayOf(day)}.${month}  —  ${n} ${n !== 1 ? 'odpowiedzi' : 'odpowiedź'}`
+}
+
+export interface DayBar {
+  day: string
+  count: number
+  /** Podpis pod słupkiem („16.3”) — co piąty dzień i ostatni; inaczej `null`. */
+  label: string | null
+}
+
+export interface DayBars {
+  bars: DayBar[]
+  /** Najwyższy słupek (co najmniej 1, żeby pusty wykres miał skalę). */
+  max: number
+  sum: number
+}
+
+/** Dane wykresu „Odpowiedzi dziennie”: słupki, skala i suma z ostatnich `n` dni. */
+export function dayBars(activity: Activity, today: string, n = 30): DayBars {
+  const days = lastDaysCounts(activity, today, n)
+  const bars = days.map(([day, cnt], i) => ({
+    day,
+    count: cnt,
+    label: i % 5 === 0 || i === days.length - 1 ? `${dayOf(day)}.${monthOf(day)}` : null,
+  }))
+  return {
+    bars,
+    max: Math.max(1, ...days.map(([, cnt]) => cnt)),
+    sum: days.reduce((total, [, cnt]) => total + cnt, 0),
+  }
 }

@@ -348,7 +348,37 @@ def golden_history(core, clock, words):
     clock.set(0)
     plan = core.daily_plan(pool, progress, new_per_day=10, session_len=15)
     hard = core.hard_words(pool, progress, limit=25)
+
+    # Ekran Statystyk - reguly z app.py (_build_stats, _sm2_chart), przepisane tu
+    # 1:1, bo nie ma ich w core.py: dobor kategorii, srednia trudnych slow,
+    # rozklad interwalow.
+    cstats = core.category_stats(pool, progress)
+    started = [r for r in cstats if r["seen"]]
+    started.sort(key=lambda r: (-r["due"], -r["seen"]))
+    hard_all = core.hard_words(pool, progress, limit=200)
+    buckets = [(0, 0), (1, 1), (2, 6), (7, 21), (22, 84), (85, 10 ** 6)]
+    counts = [0] * len(buckets)
+    for w in pool:
+        st = progress.get(w["id"])
+        if not isinstance(st, dict):
+            counts[0] += 1
+            continue
+        ivl = int(st.get("ivl", 0))
+        for bi, (lo, hi) in enumerate(buckets):
+            if lo <= ivl <= hi:
+                counts[bi] += 1
+                break
+    stats_view = {
+        "shown_cats": {str(n): [r["cat"] for r in (started or cstats)[:n]] for n in (1, 2, 3, 10)},
+        "shown_cats_fresh": [r["cat"] for r in
+                             ([] or core.category_stats(pool, {}))[:10]],
+        "hard_count": len(hard_all),
+        "hard_worst": hard_all[0]["word"]["id"] if hard_all else None,
+        "hard_avg": sum(r["acc"] for r in hard_all) // len(hard_all) if hard_all else None,
+        "buckets": counts,
+    }
     return {
+        "stats_view": stats_view,
         "today": GOLDEN_TODAY.isoformat(),
         "pool": len(pool),
         "ops": ops,
@@ -452,7 +482,39 @@ def golden_activity(core, clock):
             activity[d.isoformat()] = rnd.randint(1, 60)
     grid = core.activity_grid(activity, weeks=12)
     summary = core.activity_summary(activity, weeks=12)
+
+    # Podpisy kalendarza i wykresu 30 dni - reguly z app.py (_activity_card,
+    # _heat_hint, _activity_bars), przepisane tu 1:1.
+    months = ("sty", "lut", "mar", "kwi", "maj", "cze",
+              "lip", "sie", "wrz", "paź", "lis", "gru")
+    month_labels = []
+    for col in grid:
+        first = next((it for it in col if it), None)
+        month_labels.append(months[first[0].month - 1] if first and first[0].day <= 7 else None)
+    hints = []
+    for col in grid[::3]:
+        for it in col[::2]:
+            if it:
+                day, cnt = it
+                hints.append([day.isoformat(), cnt, "{}.{:02d}  —  {} {}".format(
+                    day.day, day.month, cnt, "odpowiedzi" if cnt != 1 else "odpowiedź")])
+    hints.append(["2026-01-05", 1, "5.01  —  1 odpowiedź"])
+    days30 = core.last_days_counts(activity, 30)
+    bars = {
+        "labels": ["{}.{}".format(d.day, d.month) if i % 5 == 0 or i == len(days30) - 1 else None
+                   for i, (d, _) in enumerate(days30)],
+        "counts": [c for _, c in days30],
+        "max": max([c for _, c in days30] + [1]),
+        "sum": sum(c for _, c in days30),
+        "empty_max": max([c for _, c in core.last_days_counts({}, 30)] + [1]),
+    }
+    done = summary["today"]
     return {
+        "month_labels": month_labels,
+        "hints": hints,
+        "bars": bars,
+        "goal_fracs": [[d, g, min(1.0, d / max(1, g))] for g in (10, 20, 30, 50, 0)
+                       for d in (0, 1, 7, done, 20, 49, 50, 120)],
         "today": GOLDEN_TODAY.isoformat(),
         "activity": activity,
         "streak": core.current_streak(activity),

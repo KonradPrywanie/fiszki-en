@@ -9,7 +9,10 @@
  *   grammar   ← grammar_progress.json  to samo dla ćwiczeń gramatycznych;
  *                                      `id` = `temat#numer`
  *   activity  ← activity.json          wiersz = dzień i liczba odpowiedzi
- *   kv        ← settings.json          ustawienia pod kluczem `settings`
+ *   kv        ← settings.json          ustawienia pod kluczem `settings`;
+ *                                      pod kluczem `reset_backup` postęp słówek
+ *                                      sprzed resetu (odpowiednik pliku
+ *                                      `progress.json.przed-resetem`)
  *   textResults ← texts_progress.json  wynik jednego tekstu do czytania:
  *                                      ile razy, najlepszy wynik, ile luk
  *   userTexts ← user_texts.json        teksty wklejone przez użytkownika

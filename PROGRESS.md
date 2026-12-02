@@ -4,13 +4,16 @@ Przeglądarkowa wersja aplikacji okienkowej „Fiszki EN” (`C:\AI\Angielski`,
 Python + Tkinter, wersja 1.8.0). Cel: nauka na telefonie, wystawienie na Renderze
 tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 
-**Ostatnia aktualizacja: 2026-12-01 — aplikacja jest wdrożona na Renderze
+**Ostatnia aktualizacja: 2026-12-02 — aplikacja jest wdrożona na Renderze
 i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
 (publiczne, gałąź `main`). Wdrożone: etap 1, poprawka wymowy pod iPhone'a
 (potwierdzona przez Konrada), tryby zadań „Odsłuch i wpisz” i „Wszystko +
 gramatyka”, moduł „Gramatyka” oraz moduł „Czytanie” (wypchnięte 2026-12-01; te
 cztery na iPhonie jeszcze niesprawdzone). Każdy push to wdrożenie — wypychamy na
 polecenie Konrada.
+
+**Moduł „Statystyki” — zrobiony 2026-12-02, commit lokalny.** Na Renderze pojawi
+się dopiero po `git push`.
 
 ## Zasady projektu
 
@@ -36,13 +39,14 @@ polecenie Konrada.
 | Tryby zadań | wszystkie sześć z wersji okienkowej: Fiszki, Uzupełnianie luk, Wpisywanie, **Odsłuch i wpisz**, Mieszane, **Wszystko + gramatyka** |
 | Moduł „Gramatyka” | lista 36 tematów w 7 grupach (poziom, pasek opanowania, trafność, zaległe), karta tematu („Kiedy używamy”, „Budowa” z odsłuchem przykładów, „Uważaj na to”, rozkład trudności), „Ćwicz” i „Powtórka tematu”, podsumowanie z listą „Do przemyślenia” i „Przećwicz błędy” |
 | Moduł „Czytanie” | lista 68 tekstów w grupach (gov.uk, NASA, własne) z poziomem, liczbą słów i najlepszym wynikiem; wybór rodzaju ćwiczenia; **tekst z lukami** wpisywanymi wprost w tekście (podpowiedź „?” przy luce, ukryty bank słów, wynik przy każdej luce); **„znajdź słowa w tekście”** (osiem polskich znaczeń); czytanie tekstu na głos zdanie po zdaniu; **wklejanie własnego tekstu** (zostaje w przeglądarce) i usuwanie; atrybucja źródła pod każdym tekstem. Każda luka zalicza się do powtórek swojego słowa i do dziennika aktywności |
+| Moduł „Statystyki” | karta „Twoja nauka” (pierścień dziennego celu, seria dni, **kalendarz cieplny 12 tygodni** z opisem dotkniętego dnia), cztery liczniki (odpowiedzi, skuteczność, poznane słowa, dni z rzędu), **wykres odpowiedzi z 30 dni**, rozkład interwałów SM-2, trudne słowa (podsumowanie, „Przećwicz”, pełna lista po 40 z odsłuchem), postęp w kategoriach (10 najważniejszych + ekran wszystkich 41); **cel dzienny** w Ustawieniach; **„Zresetuj postęp słówek”** z kopią w przeglądarce i „Przywróć postęp sprzed resetu” |
 | Ekrany | menu z paskiem „Ucz się: N powtórek + M nowych słów”, karta nowego słowa, fiszka z czterema ocenami i interwałem na przycisku, luka, wpisywanie i odsłuch („Trudne”/„Łatwe” po poprawnej), zadanie gramatyczne (wybierz formę / wpisz formę / popraw błąd, z pełnym zdaniem i wyjaśnieniem po odpowiedzi), podsumowanie z „Dalej z planem” i „Przećwicz błędy”, ustawienia |
 | Postęp | IndexedDB (Dexie, wersja 3), pola jak w `progress.json`; osobne tabele na postęp gramatyki (jak `grammar_progress.json`), wyniki tekstów (jak `texts_progress.json`) i własne teksty (jak `user_texts.json`); zapis po każdej odpowiedzi |
 | Przenoszenie | kopia do pliku JSON i wczytanie (scal / zastąp), razem z postępem gramatyki, wynikami czytanek i własnymi tekstami; import `progress.json`, `grammar_progress.json`, `activity.json`, `texts_progress.json` i `user_texts.json` z wersji okienkowej (plik rozpoznawany po zawartości) |
 | Wymowa | `speechSynthesis`, wybór angielskiego głosu, tempo, „wolniej”, automatyczne czytanie do wyłączenia; długie teksty czytane zdanie po zdaniu, z „Zatrzymaj”; bez głosu aplikacja działa i chowa przyciski |
 | PWA | manifest, ikony (z ikony wersji okienkowej), service worker z trybem offline, `render.yaml`, `DEPLOY.md` |
 
-### Testy — `npm test` (388 testów, ok. 7 s)
+### Testy — `npm test` (402 testy, ok. 7 s)
 
 - **180 testów przeniesionych z `tests/test_core.py`** (ze 191) pod tymi samymi nazwami
   (`describe('TestSM2')` → `it('test_progresja_interwalow')`): TestNormalizacja (4),
@@ -67,11 +71,16 @@ polecenie Konrada.
   filtr poziomu), te same luki wybrane bez postępu, z postępem i na całej bazie,
   te same słowa w „znajdź słowa”, `inflect_like` na siatce przypadków brzegowych
   i 500 formach z tekstów, wyniki tekstów, identyfikatory własnych tekstów.
-  Dystraktorów luk wzorzec nie porównuje — są losowane.
+  Dystraktorów luk wzorzec nie porównuje — są losowane. **Statystyki:** reguły,
+  które w wersji okienkowej siedzą w `app.py` (dobór kategorii na ekran, średnia
+  trudnych słów, rozkład interwałów, podpisy miesięcy i dni kalendarza, wykres
+  30 dni, wypełnienie pierścienia), skrypt danych przepisuje 1:1 i liczy na
+  prawdziwym `core.py` — TypeScript musi dać to samo.
 - **Własne**: silnik sesji z przeplataniem gramatyki (29), import/kopia/ustawienia
   razem z czytankami (32), magazyn stanu z IndexedDB — w tym odświeżenie strony
-  w środku sesji, oba nowe tryby, sesja z tematu gramatycznego, moduł „Czytanie”
-  i aktualizacje bazy 1 → 2 → 3 (36), lista tematów i sesja z tematu (6), pomocnicy
+  w środku sesji, oba nowe tryby, sesja z tematu gramatycznego, moduł „Czytanie”,
+  aktualizacje bazy 1 → 2 → 3 oraz reset postępu z przywróceniem (40), pomocnicy
+  ekranu Statystyk (6), lista tematów i sesja z tematu (6), pomocnicy
   czytanek: wybór luk, wklejanie tekstu, scalanie przy imporcie (24), wymowa na
   atrapie syntezatora, która zachowuje się jak iPhone, razem z czytaniem długiego
   tekstu (27).
@@ -177,6 +186,29 @@ workerem; 18 zrzutów ekranu, żaden element nie wychodzi poza ekran, konsola cz
 tekstu z klawiaturą ekranową (przejście „dalej” między lukami, przewijanie do pola)
 oraz czytanie całego tekstu na głos (kolejka kilkunastu zdań na iOS).
 
+### Sprawdzone ręcznie 2026-12-01 — moduł „Statystyki”
+
+Edge bez okna, rozmiar telefonu wymuszony (375×812), build produkcyjny. Dane
+wstawione wprost do IndexedDB: 53 dni nauki z 11 tygodni (1228 odpowiedzi) i 150
+słów z historią, w tym 81 z błędami. 11 zrzutów, nic nie wychodzi poza ekran,
+konsola czysta:
+
+- menu: karta „Twoja nauka” z pierścieniem „12 z 20”, „Seria: 4 dni z rzędu”;
+- statystyki: kalendarz ma 79 pól (12 tygodni do dziś), podpisy „paź”, „lis”;
+  dotknięcie dnia → „28.11 — 32 odpowiedzi”; „Najlepszy dzień: 43 odp. · Dni
+  z nauką: 53 · Razem odpowiedzi: 1228”; liczniki 786 / 68% / 150 / 4;
+- wykres 30 dni: „Maksimum: 43 odp./dzień · suma: 458”, dotknięcie słupka →
+  „30.11 — 33 odpowiedzi”; rozkład interwałów sumuje się do 3124 (cały etap I);
+- trudne słowa: „Najczęściej mylone: junction (5 bł.) · średni wynik: 54%”,
+  lista 81 słów po 40 („Pokaż więcej (40)”), „Przećwicz pierwsze 25” → sesja
+  „Zadanie 1 / 25”; kategorie: „pokazane 10 z 41”, ekran wszystkich 41;
+- cel dzienny 20 → 10 w Ustawieniach: karta w menu pokazuje „Cel dzienny osiągnięty!”;
+- reset: potwierdzenie z liczbą słów → postęp 0, aktywność nietknięta (53 dni),
+  kopia 150 słów w tabeli `kv`; po odświeżeniu strony „Przywróć postęp sprzed
+  resetu” → 150 słów z powrotem, kopia usunięta.
+
+**Niesprawdzone:** moduł na iPhonie (trafianie palcem w pola kalendarza i słupki).
+
 ### Zgłoszenie po wdrożeniu: na iPhonie cisza po naciśnięciu „Wymowa” (2026-12-01)
 
 **Stan: poprawka wdrożona i POTWIERDZONA przez Konrada na iPhonie (2026-12-01).**
@@ -231,7 +263,14 @@ oraz czytanie całego tekstu na głos (kolejka kilkunastu zdań na iOS).
 | nagłówek grupy „Teksty popularnonaukowe NASA (domena publiczna)” | okienkowa pokazuje surowy klucz `nasa` (patrz spostrzeżenia niżej) |
 | usunięcie własnego tekstu potwierdza się w wierszu listy | zamiast okienka dialogowego |
 | import „Scal” rozpoznaje własne teksty po treści | numeracja `user_N` jest osobna na każdym urządzeniu; ten sam numer może znaczyć inny tekst — wtedy tekst z pliku dostaje nowy numer razem ze swoim wynikiem |
-| brak: cel dzienny, rozmiar interfejsu | kolejne etapy |
+| pełny kalendarz nauki jest na ekranie Statystyk; w menu sama karta z pierścieniem i serią | okienkowa pokazuje kalendarz w menu; menu na telefonie jest już długie, a karta prowadzi do statystyk jednym dotknięciem |
+| dzień w kalendarzu i słupek wykresu opisują się po dotknięciu | okienkowa: po najechaniu myszą; liczby nad każdym z 30 słupków nie mieszczą się na szerokości telefonu |
+| postęp w kategoriach jako lista (nazwa, pasek, liczby pod spodem) | tabela z sześcioma kolumnami nie mieści się na telefonie; liczby te same |
+| „Cel dzienny” w Ustawieniach (karta „Plan dnia”) | w okienkowej jest na ekranie Statystyk, w „Ustawieniach aplikacji”; tu wszystkie ustawienia są na jednym ekranie |
+| „Zresetuj postęp słówek” w *Ustawienia → Dane*, z przyciskiem „Przywróć postęp sprzed resetu” | okienkowa ma reset na dole Statystyk i zostawia plik `progress.json.przed-resetem`, który trzeba przywrócić ręcznie; w przeglądarce kopia leży w IndexedDB, więc musi mieć przycisk |
+| kopia sprzed resetu jest uzupełniana, nie nadpisywana | dwa resety z rzędu w okienkowej nadpisują plik kopii prawie pustym postępem (patrz spostrzeżenia) |
+| przywrócenie scala kopię z bieżącym postępem (nowszy stan wygrywa) | słowa ćwiczone po resecie nie tracą świeższej historii |
+| brak: rozmiar interfejsu | w przeglądarce robi to powiększenie strony i ustawienia systemu |
 
 ## Spostrzeżenia o wersji okienkowej (przeniesione wiernie, do decyzji)
 
@@ -257,6 +296,16 @@ Dwie kolejne z czytanek (pierwsza tu poprawiona, druga przeniesiona wiernie):
    (hasło `gathering`). To ograniczenie silnika (dopasowanie po formie i części
    mowy, bez rozumienia zdania), wspólne dla obu wersji.
 
+Dwie ze statystyk:
+
+6. **„Do powtórki” w tabeli kategorii liczy także słowa nowe** — `category_stats`
+   używa `is_due`, które dla nigdy nie ćwiczonego słowa zwraca prawdę. Kategoria
+   z 268 hasłami i 7 poznanymi pokazuje „do powtórki 263”. Przeniesione wiernie;
+   menu liczy to inaczej („Powtórka dziś” = tylko słowa już ćwiczone).
+7. **Drugi reset z rzędu nadpisuje kopię sprzed resetu** — `backup_copy` zapisuje
+   zawsze ten sam plik `progress.json.przed-resetem`, więc po dwóch resetach
+   zostaje w nim (prawie) pusty postęp. Tu kopia jest uzupełniana.
+
 ## Kolejne kroki (poza etapem 1)
 
 Kolejność według przydatności na telefonie. Każdy krok: najpierw logika z testami
@@ -269,10 +318,8 @@ przeniesionymi z `test_core.py`, potem ekran.
    tematu, sesja z tematu, podsumowanie).
 4. ~~Czytanki~~ — zrobione i wypchnięte 2026-12-01 (silnik luk, „znajdź słowa”,
    własne teksty, wyniki, kopia i import; atrybucja z pola `credit` pod każdym tekstem).
-5. **Statystyki z kalendarzem** — siatka 12 tygodni, cel dzienny, wykres 30 dni,
-   lista trudnych słów, postęp w kategoriach. Logika (`activity.ts`, `stats.ts`)
-   jest już przeniesiona i przetestowana; aktywność zapisuje się od pierwszego dnia.
-   Tu także „Zresetuj postęp słówek” (z automatyczną kopią przed).
+5. ~~Statystyki z kalendarzem~~ — zrobione 2026-12-02, commit lokalny (kalendarz
+   12 tygodni, cel dzienny, wykres 30 dni, trudne słowa, kategorie, reset z kopią).
 6. **Przeglądarka i edycja bazy słówek** — wyszukiwanie, własne słówka, edycje
    i usunięcia (odpowiedniki `user_words.json` i `overrides.json`), import CSV.
 

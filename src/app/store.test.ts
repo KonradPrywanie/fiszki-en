@@ -957,3 +957,118 @@ describe('aktualizacja bazy w przeglądarce (wersja 2 → 3)', () => {
     expect((await loadAll(db)).textResults.size).toBe(1)
   })
 })
+describe('„Zresetuj postęp słówek” z kopią do przywrócenia', () => {
+  /** Kilka odpowiedzi w planie dnia: zwraca identyfikatory ćwiczonych słów. */
+  function learn(store: AppStore, count: number): string[] {
+    store.setSettings({ mode: 'flashcards', session_len: 10, new_per_day: 10 })
+    store.startPlan()
+    const ids: string[] = []
+    while (ids.length < count) {
+      while (store.view?.type === 'intro') store.introNext()
+      if (store.view?.type !== 'flashcard') throw new Error('oczekiwano fiszki')
+      ids.push(store.view.word.id)
+      store.gradeFlashcard('good')
+    }
+    return ids
+  }
+
+  it('reset kasuje tylko słówka; gramatyka, czytanki i kalendarz zostają', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = makeStore(db)
+    await store.init()
+    await store.ensureGrammar()
+    await store.ensureTexts()
+    const learned = learn(store, 4)
+    store.startTopic('present_perfect')
+    store.answerRun('cokolwiek')
+    store.startText((TEXTS[0] as ReadingText).id)
+    const gaps = store.checkReading([])?.total ?? 0
+    const words = store.progress.size
+    expect(words).toBe(4 + gaps)
+    const activity = store.activity.get(TODAY)
+
+    expect(store.resetBackup).toBeNull()
+    expect(await store.resetWordProgress()).toBe(words)
+    expect(store.progress.size).toBe(0)
+    expect(store.resetBackup).toEqual({ saved: TODAY, words })
+    expect([store.session, store.view, store.reading, store.grammarRun]).toEqual([null, null, null, null])
+    expect(store.grammarProgress.size).toBe(1)
+    expect(store.textResults.size).toBe(1)
+    expect(store.activity.get(TODAY)).toBe(activity)
+    expect(store.plan().new).toHaveLength(10) // plan dnia liczy się od nowa
+
+    const stored = await loadAll(db)
+    expect(stored.progress.size).toBe(0)
+    expect(stored.grammar.size).toBe(1)
+    expect(stored.textResults.size).toBe(1)
+    expect(stored.activity.get(TODAY)).toBe(activity)
+    expect(Object.keys(stored.resetBackup?.progress ?? {}).sort()).toEqual(
+      [...new Set([...learned, ...Object.keys(stored.resetBackup?.progress ?? {})])].sort(),
+    )
+    expect(stored.resetBackup?.saved).toBe(TODAY)
+  })
+
+  it('przywrócenie: stary postęp wraca, a to, co ćwiczone po resecie, zachowuje nowszy stan', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const first = makeStore(db)
+    await first.init()
+    const before = learn(first, 5)
+    const snapshot = plain(first.progress)
+    await first.resetWordProgress()
+
+    // Po odświeżeniu strony kopia nadal jest; uczymy się jednego słowa od nowa.
+    let day = TODAY
+    const store = makeStore(db, { today: () => day })
+    await store.init()
+    expect(store.resetBackup).toEqual({ saved: TODAY, words: 5 })
+    day = '2026-03-17'
+    const [again] = learn(store, 1)
+    expect(before).toContain(again) // plan znów zaczyna od tych samych słów
+    const fresh = { ...store.progress.get(again as string) }
+
+    expect(await store.restoreResetBackup()).toBe(5)
+    expect(store.resetBackup).toBeNull()
+    expect(store.session).toBeNull()
+    for (const wid of before) {
+      expect(store.progress.get(wid), wid).toEqual(wid === again ? fresh : snapshot[wid])
+    }
+    const stored = await loadAll(db)
+    expect(plain(stored.progress)).toEqual(plain(store.progress))
+    expect(stored.resetBackup).toBeNull()
+    expect(await store.restoreResetBackup()).toBeNull() // kopia jest jednorazowa
+  })
+
+  it('dwa resety z rzędu nie gubią postępu — kopia jest uzupełniana, nie nadpisywana', async () => {
+    const db = new FiszkiDb(`test-${++dbCounter}`)
+    const store = makeStore(db)
+    await store.init()
+    const firstRound = learn(store, 6)
+    await store.resetWordProgress()
+    expect(await store.resetWordProgress()).toBe(0) // drugi reset, postęp już pusty
+    expect(store.resetBackup?.words).toBe(6)
+    store.setSettings({ stage: '2' })
+    const secondRound = learn(store, 2)
+    await store.resetWordProgress()
+    expect(store.resetBackup?.words).toBe(8)
+
+    expect(await store.restoreResetBackup()).toBe(8)
+    expect([...store.progress.keys()].sort()).toEqual([...firstRound, ...secondRound].sort())
+    expect(store.storageWarning).toBeNull()
+  })
+
+  it('bez IndexedDB reset i przywrócenie działają w pamięci', async () => {
+    const broken = new FiszkiDb(`test-${++dbCounter}`)
+    broken.close()
+    Object.defineProperty(broken, 'progress', {
+      get() {
+        throw new Error('IndexedDB niedostępne')
+      },
+    })
+    const store = makeStore(broken)
+    await store.init()
+    learn(store, 3)
+    expect(await store.resetWordProgress()).toBe(3)
+    expect(store.progress.size).toBe(0)
+    expect(await store.restoreResetBackup()).toBe(3)
+  })
+})

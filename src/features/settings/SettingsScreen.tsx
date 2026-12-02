@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useStore } from '@/app/StoreContext'
 import { Button, Card, ChipGroup, Screen, TopBar } from '@/components/ui'
+import { DAILY_GOAL_CHOICES } from '@/domain/activity'
 import { NEW_PER_DAY_CHOICES, planForecast } from '@/domain/plan'
 import {
   MODE_CHOICES,
@@ -224,6 +225,16 @@ export function SettingsScreen() {
             Przy tym limicie po rozpędzeniu wyjdzie ok. {perDay} odpowiedzi dziennie (każde nowe
             słowo to pierwsza odpowiedź i powtórki po 1, 6, 15 i 38 dniach). Na poznanie wszystkich
             nowych słów z bieżącego wyboru ({unseen}) potrzeba ok. {duration(days)}.
+          </p>
+          <ChipGroup
+            label="Cel dzienny (odpowiedzi)"
+            value={settings.daily_goal}
+            options={numbers(DAILY_GOAL_CHOICES)}
+            onChange={(v) => set({ daily_goal: v })}
+          />
+          <p className="pb-3 text-sm text-dim">
+            Od celu zależy pierścień w menu i odcienie kalendarza w Statystykach. Liczy się każda
+            odpowiedź: słówko, zadanie gramatyczne, luka w czytance.
           </p>
         </Card>
 

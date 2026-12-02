@@ -10,11 +10,24 @@ import {
   activityShade,
   activitySummary,
   currentStreak,
+  dayBars,
+  goalFraction,
+  gridMonthLabels,
+  heatHint,
   lastDaysCounts,
 } from './activity'
 import { weekday } from './dates'
 import { SM2_MATURE_IVL, getState } from './sm2'
-import { categoryStats, hardWords, intervalBuckets, poolStats, totals } from './stats'
+import {
+  CATS_ON_STATS,
+  categoryStats,
+  hardSummary,
+  hardWords,
+  intervalBuckets,
+  poolStats,
+  shownCategories,
+  totals,
+} from './stats'
 import type { Activity } from './types'
 import {
   CAT_LABELS,
@@ -297,5 +310,59 @@ describe('liczniki ekranu głównego (z app.py: _pool, _stats, _sm2_chart)', () 
     expect(buckets).toEqual({
       nowe: 1, '1 dzień': 1, '2-6 dni': 0, '1-3 tyg.': 0, '3-12 tyg.': 2, '> 12 tyg.': 0,
     })
+  })
+})
+
+describe('ekran Statystyk (z app.py: _activity_card, _activity_bars, _build_stats)', () => {
+  it('pierścień celu: część celu, nigdy ponad 1, cel zerowy nie dzieli przez zero', () => {
+    expect(goalFraction(0, 20)).toBe(0)
+    expect(goalFraction(5, 20)).toBe(0.25)
+    expect(goalFraction(20, 20)).toBe(1)
+    expect(goalFraction(57, 20)).toBe(1)
+    expect(goalFraction(3, 0)).toBe(1)
+  })
+
+  it('miesiąc pod kolumną, w której zaczyna się nowy miesiąc', () => {
+    // TODAY = poniedziałek 16.03.2026; cztery tygodnie wstecz zaczynają się 23.02.
+    const labels = gridMonthLabels(activityGrid(act({}), TODAY, 4))
+    expect(labels).toEqual([null, 'mar', null, null]) // kolumny od 23.02, 2.03, 9.03, 16.03
+  })
+
+  it('opis dnia: miesiąc z zerem, liczba pojedyncza tylko dla jednej odpowiedzi', () => {
+    expect(heatHint('2026-03-05', 1)).toBe('5.03  —  1 odpowiedź')
+    expect(heatHint('2026-11-16', 0)).toBe('16.11  —  0 odpowiedzi')
+    expect(heatHint('2026-11-16', 22)).toBe('16.11  —  22 odpowiedzi')
+  })
+
+  it('wykres 30 dni: podpis co piąty dzień i ostatni, skala co najmniej 1', () => {
+    const bars = dayBars(act({ [TODAY]: 7, [iso(3)]: 12, [iso(40)]: 99 }), TODAY, 30)
+    expect(bars.bars).toHaveLength(30)
+    expect(bars.bars.at(-1)).toEqual({ day: TODAY, count: 7, label: '16.3' })
+    expect(bars.bars.filter((b) => b.label !== null)).toHaveLength(7) // 0, 5, …, 25 i ostatni
+    expect([bars.max, bars.sum]).toEqual([12, 19]) // dzień sprzed 40 dni jest poza wykresem
+    expect(dayBars(act({}), TODAY, 30)).toMatchObject({ max: 1, sum: 0 })
+  })
+
+  it('kategorie: tylko rozpoczęte, od największej liczby powtórek; bez postępu — największe', () => {
+    const row = (cat: string, total: number, seenCount: number, due: number) => ({
+      cat, total, seen: seenCount, learned: 0, due,
+    })
+    const cstats = [row('a', 50, 0, 50), row('b', 40, 3, 38), row('c', 30, 9, 40), row('d', 20, 5, 40)]
+    expect(shownCategories(cstats).map((r) => r.cat)).toEqual(['c', 'd', 'b'])
+    expect(shownCategories(cstats, 2).map((r) => r.cat)).toEqual(['c', 'd'])
+    const fresh = cstats.map((r) => ({ ...r, seen: 0 }))
+    expect(shownCategories(fresh).map((r) => r.cat)).toEqual(['a', 'b', 'c', 'd'])
+    expect(CATS_ON_STATS).toBe(10)
+    expect(cstats.map((r) => r.cat)).toEqual(['a', 'b', 'c', 'd']) // wejście nietknięte
+  })
+
+  it('podsumowanie trudnych słów: najgorsze i średnia w dół; pusta lista → null', () => {
+    const hard = [
+      { word: { id: 'x', en: 'x' }, wrong: 5, correct: 1, acc: 16 },
+      { word: { id: 'y', en: 'y' }, wrong: 2, correct: 2, acc: 50 },
+      { word: { id: 'z', en: 'z' }, wrong: 1, correct: 9, acc: 90 },
+    ]
+    expect(hardSummary(hard)).toEqual({ worst: hard[0], avgAcc: 52 }) // 156 // 3
+    expect(hardSummary([])).toBeNull()
   })
 })

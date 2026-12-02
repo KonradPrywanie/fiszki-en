@@ -12,6 +12,7 @@ import {
 } from '@/features/reading/ReadingScreens'
 import { SessionScreen } from '@/features/session/SessionScreen'
 import { SettingsScreen } from '@/features/settings/SettingsScreen'
+import { CategoriesScreen, HardListScreen, StatsScreen } from '@/features/stats/StatsScreens'
 import { useStore } from './StoreContext'
 
 export function App() {
@@ -58,6 +59,9 @@ export function App() {
       <Route path="/czytanie" element={<ReadingListScreen />} />
       <Route path="/czytanie/nowy" element={<PasteTextScreen />} />
       <Route path="/czytanie/tekst/:textId" element={<ReadingTextScreen />} />
+      <Route path="/statystyki" element={<StatsScreen />} />
+      <Route path="/statystyki/trudne" element={<HardListScreen />} />
+      <Route path="/statystyki/kategorie" element={<CategoriesScreen />} />
       <Route path="/ustawienia" element={<SettingsScreen />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

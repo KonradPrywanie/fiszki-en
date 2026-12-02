@@ -105,6 +105,38 @@ export function categoryStats(
   return [...agg.values()].sort((a, b) => b.total - a.total)
 }
 
+/** Ile kategorii mieści się na ekranie Statystyk (reszta na osobnym ekranie). */
+export const CATS_ON_STATS = 10
+
+/**
+ * Kategorie pokazywane na ekranie Statystyk: tylko rozpoczęte, najpierw te
+ * z największą liczbą powtórek, potem najbardziej poznane. Dopóki nic nie jest
+ * rozpoczęte — największe kategorie.
+ */
+export function shownCategories(
+  cstats: readonly CategoryStat[],
+  limit = CATS_ON_STATS,
+): CategoryStat[] {
+  const started = cstats.filter((r) => r.seen > 0)
+  // Sortowanie stabilne, jak `list.sort(key=lambda r: (-r["due"], -r["seen"]))`.
+  started.sort((a, b) => b.due - a.due || b.seen - a.seen)
+  return (started.length > 0 ? started : [...cstats]).slice(0, limit)
+}
+
+/** Ile trudnych słów zbiera pełna lista, ile pokazuje jedna „strona”, ile bierze sesja. */
+export const HARD_LIST_LIMIT = 200
+export const HARD_PAGE = 40
+export const HARD_SESSION = 25
+
+/** Podsumowanie listy trudnych słów: najczęściej mylone i średni wynik (w dół). */
+export function hardSummary<W>(
+  hard: ReadonlyArray<HardWord<W>>,
+): { worst: HardWord<W>; avgAcc: number } | null {
+  const worst = hard[0]
+  if (!worst) return null
+  return { worst, avgAcc: floorDiv(hard.reduce((sum, r) => sum + r.acc, 0), hard.length) }
+}
+
 export interface PoolStats {
   total: number
   /** Do powtórki dziś, RAZEM z nowymi (nigdy nie widzianymi). */

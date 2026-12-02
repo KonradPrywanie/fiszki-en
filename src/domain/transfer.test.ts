@@ -309,12 +309,15 @@ describe('ustawienia', () => {
       level: 'B2',
       stage: '2',
       new_per_day: 10, // 7 nie jest jednym z dozwolonych limitów
+      daily_goal: 30,
       tts_voice: 'windows:Microsoft Zira Desktop',
       tts_speed: 'fast',
       auto_speak: true,
       read_mode: 'find',
     })
     expect(clampSettings({ read_mode: 'cokolwiek' }, []).read_mode).toBe('gaps')
+    expect(clampSettings({ daily_goal: 25 }, []).daily_goal).toBe(20) // spoza listy → domyślny
+    expect(clampSettings({ daily_goal: '50' }, []).daily_goal).toBe(50)
   })
 
   it('tryby z wersji okienkowej: odsłuch zostaje, gdy przeglądarka czyta; „Wszystko + gramatyka” zawsze', () => {

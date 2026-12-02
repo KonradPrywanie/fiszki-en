@@ -18,6 +18,10 @@ import {
   activityShade,
   activitySummary,
   currentStreak,
+  dayBars,
+  goalFraction,
+  gridMonthLabels,
+  heatHint,
   lastDaysCounts,
 } from './activity'
 import {
@@ -74,7 +78,14 @@ import {
   seen,
   sm2Next,
 } from './sm2'
-import { categoryStats, hardWords, totals } from './stats'
+import {
+  categoryStats,
+  hardSummary,
+  hardWords,
+  intervalBuckets,
+  shownCategories,
+  totals,
+} from './stats'
 import type { Activity, Grade, GradeInput, Progress, Word, WordState } from './types'
 import { STAGE1, prepWords, stageStats, wordStage } from './words'
 import { plain, readData, readGrammar, readWords, seeded } from '@/test/helpers'
@@ -124,6 +135,14 @@ interface Golden {
       done: boolean
     }
     next_intervals: Record<string, Record<Grade, number>>
+    stats_view: {
+      shown_cats: Record<string, string[]>
+      shown_cats_fresh: string[]
+      hard_count: number
+      hard_worst: string | null
+      hard_avg: number | null
+      buckets: number[]
+    }
   }
   activity: {
     today: string
@@ -133,6 +152,10 @@ interface Golden {
     grid: Array<Array<[string, number] | null>>
     summary: Record<string, number | string | null>
     shades: Array<[number, number | null, number]>
+    month_labels: Array<string | null>
+    hints: Array<[day: string, count: number, text: string]>
+    bars: { labels: Array<string | null>; counts: number[]; max: number; sum: number; empty_max: number }
+    goal_fracs: Array<[done: number, goal: number, frac: number]>
   }
   forecast: Array<[number, number, [number, number]]>
   grammar: {
@@ -378,6 +401,24 @@ describe('wzorzec z core.py — trzy tygodnie nauki odtworzone operacja po opera
     expect(plan.done).toBe(h.plan.done)
   })
 
+  it('ekran Statystyk: dobór kategorii, trudne słowa, rozkład interwałów', () => {
+    const view = h.stats_view
+    const cstats = categoryStats(pool, progress, h.today)
+    for (const [limit, want] of Object.entries(view.shown_cats)) {
+      expect(shownCategories(cstats, Number(limit)).map((r) => r.cat), `limit ${limit}`).toEqual(want)
+    }
+    // Bez postępu: największe kategorie, w kolejności z category_stats.
+    expect(shownCategories(categoryStats(pool, new Map(), h.today)).map((r) => r.cat)).toEqual(
+      view.shown_cats_fresh,
+    )
+    const hard = hardWords(pool, progress, { limit: 200 })
+    const summary = hardSummary(hard)
+    expect(hard.length).toBe(view.hard_count)
+    expect(summary?.worst.word.id ?? null).toBe(view.hard_worst)
+    expect(summary?.avgAcc ?? null).toBe(view.hard_avg)
+    expect(intervalBuckets(pool, progress).map((b) => b.count)).toEqual(view.buckets)
+  })
+
   it('podpisy interwałów na przyciskach ocen', () => {
     for (const [wid, want] of Object.entries(h.next_intervals)) {
       expect(nextIntervals(progress, wid), wid).toEqual(want)
@@ -589,6 +630,25 @@ describe('wzorzec z core.py — dziennik aktywności', () => {
       today: s.today, best_count: s.bestCount, best_day: s.bestDay,
       total: s.total, days: s.days, streak: s.streak,
     }).toEqual(a.summary)
+  })
+
+  it('podpisy miesięcy pod siatką i opis dnia', () => {
+    expect(gridMonthLabels(activityGrid(activity, a.today, 12))).toEqual(a.month_labels)
+    for (const [day, n, want] of a.hints) expect(heatHint(day, n), day).toBe(want)
+  })
+
+  it('wykres 30 dni: słupki, podpisy co piąty dzień, skala i suma', () => {
+    const bars = dayBars(activity, a.today, 30)
+    expect(bars.bars.map((b) => b.label)).toEqual(a.bars.labels)
+    expect(bars.bars.map((b) => b.count)).toEqual(a.bars.counts)
+    expect([bars.max, bars.sum]).toEqual([a.bars.max, a.bars.sum])
+    expect(dayBars(new Map(), a.today, 30).max).toBe(a.bars.empty_max)
+  })
+
+  it('wypełnienie pierścienia dziennego celu', () => {
+    for (const [done, goal, want] of a.goal_fracs) {
+      expect(goalFraction(done, goal), `${done}/${goal}`).toBe(want)
+    }
   })
 
   it('odcienie kalendarza', () => {

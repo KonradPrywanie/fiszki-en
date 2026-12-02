@@ -2,8 +2,9 @@
 
 Nauka angielskiego A2–C1 na telefonie: plan dnia z powtórkami SM-2, karty nowych
 słów, fiszki, uzupełnianie luk, wpisywanie, odsłuch, gramatyka (36 tematów
-z objaśnieniami i ćwiczeniami) oraz czytanie (68 tekstów z lukami ze słówek z bazy
-i własne, wklejone teksty). To przeglądarkowa wersja aplikacji
+z objaśnieniami i ćwiczeniami), czytanie (68 tekstów z lukami ze słówek z bazy
+i własne, wklejone teksty) oraz statystyki z kalendarzem nauki i celem dziennym.
+To przeglądarkowa wersja aplikacji
 okienkowej „Fiszki EN” (`C:\AI\Angielski`) — te same reguły nauki i ta sama baza
 5744 haseł, ale bez instalowania: działa w Safari / Chrome, da się dodać do ekranu
 głównego i używać bez sieci.
@@ -16,7 +17,7 @@ głównego i używać bez sieci.
 ```bash
 npm install
 npm run dev        # serwer deweloperski
-npm test           # 388 testów, w tym porównanie z core.py wersji okienkowej
+npm test           # 402 testy, w tym porównanie z core.py wersji okienkowej
 npm run build      # build produkcyjny do dist/
 npm run preview    # podgląd builda (z service workerem) na http://localhost:4173
 ```
@@ -44,7 +45,7 @@ src/domain/     logika — port core.py; bez Reacta, Dexie, zegara i Math.random
 src/db/         IndexedDB (Dexie): postęp słówek i gramatyki, aktywność, ustawienia,
                 wyniki tekstów, własne teksty
 src/app/        magazyn stanu (store.ts) — spina logikę z zapisem; App, granica błędu
-src/features/   ekrany: home, session, grammar, reading, settings
+src/features/   ekrany: home, session, grammar, reading, stats, settings
 src/lib/        wymowa (Web Speech API), formatowanie napisów, pliki, skróty klawiaturowe
 scripts/        build_data.py (dane + wzorzec testów), build-icons.mjs (ikony)
 ```

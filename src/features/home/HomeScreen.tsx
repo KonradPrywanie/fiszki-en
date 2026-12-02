@@ -8,8 +8,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useStore } from '@/app/StoreContext'
+import { GoalRing } from '@/components/GoalRing'
 import { Button, Card, Notice, Screen, TopBar } from '@/components/ui'
-import { currentStreak } from '@/domain/activity'
+import { currentStreak, goalFraction } from '@/domain/activity'
 import { MODE_CHOICES } from '@/domain/settings'
 import { hardWords, poolStats } from '@/domain/stats'
 import {
@@ -194,18 +195,28 @@ export function HomeScreen() {
           onSwitch={() => store.setSettings({ stage: '2' })}
         />
 
-        <Card className="px-4 py-3">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="font-semibold text-ink">Twoja nauka</h2>
-            <span className="text-sm text-dim">
-              Seria: {data.streak} {plural(data.streak, 'dzień', 'dni', 'dni')}
+        <Link to="/statystyki" className="block rounded-2xl active:opacity-80">
+          <Card className="flex items-center gap-4 px-4 py-3">
+            <GoalRing done={data.answersToday} goal={settings.daily_goal} size={64} />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-ink">Twoja nauka</h2>
+              <p className={`mt-1 text-sm font-semibold ${data.streak ? 'text-ok-600' : 'text-faint'}`}>
+                {data.streak
+                  ? `Seria: ${data.streak} ${data.streak === 1 ? 'dzień' : 'dni'} z rzędu`
+                  : 'Zacznij serię dzisiaj'}
+              </p>
+              <p className="mt-1 text-sm text-dim">
+                {goalFraction(data.answersToday, settings.daily_goal) >= 1
+                  ? 'Cel dzienny osiągnięty!'
+                  : `Dziś: ${data.answersToday} z ${settings.daily_goal} odpowiedzi`}{' '}
+                · kalendarz i statystyki
+              </p>
+            </div>
+            <span aria-hidden className="shrink-0 text-2xl text-faint">
+              ›
             </span>
-          </div>
-          <p className="mt-1 text-sm text-dim">
-            Dziś: {data.answersToday}{' '}
-            {plural(data.answersToday, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')}
-          </p>
-        </Card>
+          </Card>
+        </Link>
 
         <Card className="px-4 py-3">
           <div className="flex items-center justify-between gap-3">

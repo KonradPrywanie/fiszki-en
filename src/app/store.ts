@@ -15,6 +15,8 @@ import {
   deleteUserText,
   loadAll,
   replaceAll,
+  resetProgress,
+  restoreProgress,
   saveActivityDay,
   saveGrammarState,
   saveSettings,
@@ -78,12 +80,14 @@ import {
   type SessionKind,
 } from '@/domain/session'
 import { DEFAULT_SETTINGS, clampSettings, type Direction, type Settings } from '@/domain/settings'
-import { nextIntervals, recordAnswer, regrade } from '@/domain/sm2'
+import { nextIntervals, pruneProgress, recordAnswer, regrade } from '@/domain/sm2'
 import { hardWords } from '@/domain/stats'
 import {
   buildBackup,
   mergeActivity,
   mergeProgress,
+  progressFromJson,
+  progressToJson,
   seedActivityFromProgress,
   type BackupFile,
   type ImportPayload,
@@ -233,6 +237,9 @@ export class AppStore {
   /** Otwarty tekst z ćwiczeniem; osobny od sesji słówek i sesji tematu. */
   reading: ReadingRun | null = null
 
+  /** Kopia postępu słówek sprzed resetu: kiedy powstała i ile słów zawiera. */
+  resetBackup: { saved: string; words: number } | null = null
+
   private version = 0
   private readonly listeners = new Set<() => void>()
   private seq = 0
@@ -243,6 +250,8 @@ export class AppStore {
   private grammarHeads: string[] = []
   private grammarLoad: Promise<boolean> | null = null
   private textsLoad: Promise<boolean> | null = null
+  /** Treść kopii sprzed resetu (w kształcie `progress.json`). */
+  private resetCopy: Record<string, WordState> | null = null
   private stagePoolCache: { key: string; pool: Word[] } | null = null
   private lexiconCache: Set<string> | null = null
   private plIndexCache: PlIndex | null = null
@@ -300,6 +309,7 @@ export class AppStore {
       this.activity = stored.activity
       this.textResults = stored.textResults
       this.userTexts = stored.userTexts
+      this.setResetCopy(stored.resetBackup?.progress ?? null, stored.resetBackup?.saved ?? '')
       savedSettings = stored.settings
     } catch {
       // Bez IndexedDB aplikacja nadal uczy — tylko niczego nie zapamięta.
@@ -905,6 +915,63 @@ export class AppStore {
     if (this.reading?.text.id === textId) this.reading = null
     this.write(() => deleteUserText(this.deps.db, textId))
     this.notify()
+  }
+
+  // ---- reset postępu słówek ---------------------------------------------------
+  private setResetCopy(copy: Record<string, WordState> | null, saved: string): void {
+    const words = copy ? Object.keys(copy).length : 0
+    this.resetCopy = words > 0 ? copy : null
+    this.resetBackup = words > 0 ? { saved, words } : null
+  }
+
+  /** Kończy wszystko, co trwa — kolejki dotyczyły stanu sprzed zmiany postępu. */
+  private endEverything(): void {
+    this.session = null
+    this.view = null
+    this.grammarRun = null
+    this.runView = null
+    this.regradeCtx = null
+    this.reading = null
+  }
+
+  /**
+   * Kasuje postęp nauki słówek (odpowiednik `App.reset_progress`). Postęp
+   * gramatyki, wyniki czytanek i kalendarz aktywności zostają.
+   *
+   * Dotychczasowy postęp trafia do kopii w tej przeglądarce — wersja okienkowa
+   * zostawia go w pliku `progress.json.przed-resetem`. Kopia z wcześniejszego
+   * resetu nie jest nadpisywana, tylko uzupełniana: dwa resety z rzędu nie
+   * mogą zgubić postępu. Zwraca liczbę wykasowanych słów.
+   */
+  async resetWordProgress(): Promise<number> {
+    const current = pruneProgress(this.progress)
+    const previous = progressFromJson(this.resetCopy ?? {}).progress
+    const copy = progressToJson(mergeProgress(previous, current).progress)
+    const saved = this.deps.today()
+    await this.flush()
+    if (this.dbOk) await resetProgress(this.deps.db, { saved, progress: copy })
+    this.setResetCopy(copy, saved)
+    this.progress = new Map()
+    this.endEverything()
+    this.notify()
+    return current.size
+  }
+
+  /**
+   * Przywraca postęp sprzed resetu. Słowa ćwiczone już po resecie zachowują
+   * nowszy stan (scalenie jak przy imporcie pliku), więc przywrócenie niczego
+   * nie cofa. Zwraca liczbę słów z postępem albo `null`, gdy nie ma kopii.
+   */
+  async restoreResetBackup(): Promise<number | null> {
+    if (!this.resetCopy) return null
+    const merged = mergeProgress(this.progress, progressFromJson(this.resetCopy).progress).progress
+    await this.flush()
+    if (this.dbOk) await restoreProgress(this.deps.db, merged)
+    this.progress = merged
+    this.setResetCopy(null, '')
+    this.endEverything()
+    this.notify()
+    return merged.size
   }
 
   // ---- kopia i import -------------------------------------------------------

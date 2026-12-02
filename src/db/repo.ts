@@ -19,6 +19,18 @@ import type { Activity, Progress, WordState } from '@/domain/types'
 import type { FiszkiDb, ProgressRow } from './db'
 
 const SETTINGS_KEY = 'settings'
+const RESET_BACKUP_KEY = 'reset_backup'
+
+/**
+ * Postęp słówek sprzed „Zresetuj postęp słówek” — odpowiednik pliku
+ * `progress.json.przed-resetem` z wersji okienkowej. Leży w tabeli `kv`.
+ */
+export interface ResetBackup {
+  /** Dzień resetu, `RRRR-MM-DD`. */
+  saved: string
+  /** Postęp w kształcie `progress.json`. */
+  progress: Record<string, WordState>
+}
 
 export interface StoredData {
   progress: Progress
@@ -31,6 +43,18 @@ export interface StoredData {
   textResults: TextsProgress
   /** Teksty wklejone przez użytkownika, w kolejności dodania. */
   userTexts: ReadingText[]
+  /** Kopia postępu sprzed ostatniego resetu (`null`, gdy resetu nie było). */
+  resetBackup: ResetBackup | null
+}
+
+function toResetBackup(value: unknown): ResetBackup | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { saved, progress } = value as Record<string, unknown>
+  if (typeof progress !== 'object' || progress === null || Array.isArray(progress)) return null
+  return {
+    saved: typeof saved === 'string' ? saved : '',
+    progress: progress as Record<string, WordState>,
+  }
 }
 
 function toRow(id: string, state: WordState): ProgressRow {
@@ -50,13 +74,14 @@ function toProgress(rows: readonly ProgressRow[]): Progress {
 }
 
 export async function loadAll(db: FiszkiDb): Promise<StoredData> {
-  const [rows, grammarRows, days, settings, resultRows, textRows] = await Promise.all([
+  const [rows, grammarRows, days, settings, resultRows, textRows, reset] = await Promise.all([
     db.progress.toArray(),
     db.grammar.toArray(),
     db.activity.toArray(),
     db.kv.get(SETTINGS_KEY),
     db.textResults.toArray(),
     db.userTexts.toArray(),
+    db.kv.get(RESET_BACKUP_KEY),
   ])
   const textResults: TextsProgress = new Map()
   for (const { id, ...rest } of resultRows) {
@@ -77,7 +102,28 @@ export async function loadAll(db: FiszkiDb): Promise<StoredData> {
     settings: settings?.value ?? null,
     textResults,
     userTexts: sortUserTexts(userTexts),
+    resetBackup: toResetBackup(reset?.value),
   }
+}
+
+/**
+ * Zeruje postęp słówek, zostawiając jego kopię — jedna transakcja: albo jest
+ * kopia i pusty postęp, albo nic się nie zmieniło.
+ */
+export async function resetProgress(db: FiszkiDb, backup: ResetBackup): Promise<void> {
+  await db.transaction('rw', db.progress, db.kv, async () => {
+    await db.kv.put({ key: RESET_BACKUP_KEY, value: backup })
+    await db.progress.clear()
+  })
+}
+
+/** Zapisuje przywrócony postęp i usuwa zużytą kopię sprzed resetu. */
+export async function restoreProgress(db: FiszkiDb, progress: Progress): Promise<void> {
+  await db.transaction('rw', db.progress, db.kv, async () => {
+    await db.progress.clear()
+    await db.progress.bulkPut([...progress].map(([wid, state]) => toRow(wid, state)))
+    await db.kv.delete(RESET_BACKUP_KEY)
+  })
 }
 
 /** Zapisuje stan jednego słowa; `undefined` usuwa wpis (słowo znów jest nowe). */
