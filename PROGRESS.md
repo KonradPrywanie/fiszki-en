@@ -8,12 +8,9 @@ tak jak FitPlanner — publikacja nowej wersji to sam `git push`.
 i używana na iPhonie.** Kod: `https://github.com/KonradPrywanie/fiszki-en`
 (publiczne, gałąź `main`). Wdrożone: etap 1, poprawka wymowy pod iPhone'a
 (potwierdzona przez Konrada), tryby zadań „Odsłuch i wpisz” i „Wszystko +
-gramatyka”, moduł „Gramatyka” oraz moduł „Czytanie” (wypchnięte 2026-12-01; te
-cztery na iPhonie jeszcze niesprawdzone). Każdy push to wdrożenie — wypychamy na
-polecenie Konrada.
-
-**Moduł „Statystyki” — zrobiony 2026-12-02, commit lokalny.** Na Renderze pojawi
-się dopiero po `git push`.
+gramatyka”, moduł „Gramatyka” i moduł „Czytanie” (wypchnięte 2026-12-01) oraz
+moduł „Statystyki” (wypchnięty 2026-12-02); tych pięć na iPhonie jeszcze
+niesprawdzonych. Każdy push to wdrożenie — wypychamy na polecenie Konrada.
 
 ## Zasady projektu
 
@@ -318,7 +315,7 @@ przeniesionymi z `test_core.py`, potem ekran.
    tematu, sesja z tematu, podsumowanie).
 4. ~~Czytanki~~ — zrobione i wypchnięte 2026-12-01 (silnik luk, „znajdź słowa”,
    własne teksty, wyniki, kopia i import; atrybucja z pola `credit` pod każdym tekstem).
-5. ~~Statystyki z kalendarzem~~ — zrobione 2026-12-02, commit lokalny (kalendarz
+5. ~~Statystyki z kalendarzem~~ — zrobione i wypchnięte 2026-12-02 (kalendarz
    12 tygodni, cel dzienny, wykres 30 dni, trudne słowa, kategorie, reset z kopią).
 6. **Przeglądarka i edycja bazy słówek** — wyszukiwanie, własne słówka, edycje
    i usunięcia (odpowiedniki `user_words.json` i `overrides.json`), import CSV.
